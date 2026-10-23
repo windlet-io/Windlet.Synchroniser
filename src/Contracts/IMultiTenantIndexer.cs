@@ -1,0 +1,19 @@
+﻿namespace Contracts;
+
+public interface IMultiTenantIndexer<T> where T : class
+{
+    string IndexName { get; }
+
+    void Index(T doc);
+    void Remove(string id);
+
+    void Index(T doc, string? tenantId);
+    void IndexMany(IEnumerable<T> docs, string? tenantId);
+    void Remove(string id, string? tenantId);
+    void RemoveMany(IEnumerable<string> ids, string tenantId);
+    void DeleteIndex(string tenantId);
+    /// <summary>Makes what was written to a tenant's partition searchable now (writes do not wait for Elasticsearch's refresh).</summary>
+    void WaitForIndex(string? tenantId);
+
+    void WithNoDelay();
+}

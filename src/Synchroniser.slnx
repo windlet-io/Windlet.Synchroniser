@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="Contracts/Contracts.csproj" />
+  <Project Path="Core/Core.csproj" />
+  <Project Path="Synchroniser.Platform/Synchroniser.Platform.csproj" />
+  <Project Path="Synchroniser/Synchroniser.csproj" />
+  <Project Path="Tests/Tests.csproj" />
+</Solution>

@@ -1,0 +1,751 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using Contracts;
+using Microsoft.Extensions.Logging;
+using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.QueryDsl;
+
+namespace Core;
+
+/// <summary>
+/// The read model's store: one Elasticsearch index family per projection, written through a per-tenant WRITE BUFFER
+/// while the subscription catches up (flushed in bulk on a timer) and straight to Elasticsearch once it is live.
+///
+/// The contract every projection relies on — catching up must fold exactly as live does:
+/// <list type="bullet">
+/// <item><b>A read sees the projection's own writes.</b> Every read looks in the write buffer first, then in
+///   Elasticsearch. A subclass never asks Elasticsearch for a document directly: a read that goes around the buffer
+///   sees the state of the last flush, and a read-modify-write built on it loses what the previous event wrote.
+///   Use <see cref="TryGet(string,string?,out T?)"/>, <see cref="TryGetFrom"/> (a document routed to its own index),
+///   <see cref="TryGetBuffered"/> and <see cref="Find"/> (a search).</item>
+/// <item><b>Nobody shares an instance with the buffer.</b> A read hands out a copy and a write buffers a copy, so
+///   what a handler does to a document before or after has no effect on what is flushed — the flush runs on its own
+///   thread — and a document changed but never indexed is not written, exactly as when live.</item>
+/// <item><b>A flush that fails keeps its documents.</b> What Elasticsearch did not acknowledge stays in the buffer
+///   (still read first) and is sent again on the next pass. Only a document Elasticsearch REFUSES (400: it can never
+///   be indexed as it is) is dropped, with an error — the live path skips such an event the same way.</item>
+/// <item><b>A clean pass is announced</b> (<see cref="FlushSucceeded"/>), which is what lets the checkpoint stay
+///   behind the durable writes (<see cref="FlushGatedPositionRepository"/>).</item>
+/// </list>
+/// </summary>
+public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantDataReader<T>, IFlushSignalling, IDisposable
+ where T : class, IDocument
+{
+    protected readonly ILogger Logger;
+    protected readonly ElasticsearchClient MyElasticClient;
+    private readonly bool _multiTenant;
+    private readonly ConcurrentDictionary<string, WriteBuffer> _buffers = new();
+    private volatile int _interval;
+    private readonly bool _enableCacheOnlyCatchup;
+    private bool NoDelay => _interval == 0;
+    private bool CacheOnlyCatchup => _enableCacheOnlyCatchup && _interval == -1;
+    private System.Timers.Timer? _flushTimer;
+    private readonly object _timerGate = new();
+    // One flush pass at a time: a pass that overlapped the next would announce a clean end for writes the other
+    // pass is still sending.
+    private readonly object _flushPass = new();
+    public string IndexName { get; }
+    private const string DefaultIndexPrefix = "synion";
+
+    // Elasticsearch refuses a bulk body over a size limit and a single huge request spikes memory: a flush goes out
+    // in batches, so its peak size does not depend on how much a catch-up buffered.
+    private const int BulkBatchSize = 500;
+    // The timer a repo gets when it must keep flushing but was built without one (it went live holding documents).
+    private const int DrainIntervalMs = 5000;
+
+    // An index is checked (and created) once and then trusted for a while: asking on every live write is a request
+    // per document, and an index deleted from under a running synchroniser is still noticed.
+    private readonly ConcurrentDictionary<string, long> _knownIndices = new();
+
+    // ── where a catch-up's time goes (2026-10-18, Sudio.Docs#122): each store call counted and timed until the hand-over to live ──
+    // A replay that takes minutes needs a measurement, not a guess: the hand-over logs how many GETs, refreshes, searches,
+    // bulk writes and document clones the catch-up made and the milliseconds each kind took, so the lever is known.
+    private volatile bool _timing = true;
+    private long _gets, _getTicks, _refreshes, _refreshTicks, _searches, _searchTicks, _bulks, _bulkDocs, _bulkTicks, _clones, _cloneTicks;
+    private static long Ms(long ticks) => ticks * 1000 / System.Diagnostics.Stopwatch.Frequency;
+    private void Timed(ref long count, ref long ticks, long elapsedTicks) { if (!_timing) return; Interlocked.Increment(ref count); Interlocked.Add(ref ticks, elapsedTicks); }
+    /// <summary>The catch-up's store calls so far: (count, ms) of GETs, refreshes, searches, bulk writes and clones, for a test or a log.</summary>
+    public (long Gets, long GetMs, long Refreshes, long RefreshMs, long Searches, long SearchMs, long Bulks, long BulkDocs, long BulkMs, long Clones, long CloneMs) CatchUpCalls =>
+        (_gets, Ms(_getTicks), _refreshes, Ms(_refreshTicks), _searches, Ms(_searchTicks), _bulks, _bulkDocs, Ms(_bulkTicks), _clones, Ms(_cloneTicks));
+    private static readonly long RecheckIndexAfterMs = (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
+
+    protected DocumentRepo(ElasticsearchClient elastic, string indexName, int interval, ILogger logger)
+    {
+        Logger = logger;
+        MyElasticClient = elastic;
+        _multiTenant = true;
+        IndexName = indexName;
+        _interval = interval;
+#if DEBUG
+        _enableCacheOnlyCatchup = true;
+#endif
+        if (!NoDelay && !CacheOnlyCatchup)
+            StartFlushTimer(_interval);
+    }
+
+    protected DocumentRepo(ElasticsearchClient elastic, string indexName, bool multiTenant, int interval, ILogger logger) : this(elastic, indexName, interval, logger)
+    {
+        _multiTenant = multiTenant;
+    }
+
+    // ── the flush timer ──────────────────────────────────────────────────────
+
+    private void StartFlushTimer(double intervalMs)
+    {
+        lock (_timerGate)
+        {
+            if (_flushTimer is { Enabled: true }) return;
+            _flushTimer?.Dispose();
+            _flushTimer = new System.Timers.Timer
+            {
+                Interval = intervalMs,
+                AutoReset = true
+            };
+            _flushTimer.Elapsed += (_, _) => OnFlushTimer();
+            _flushTimer.Start();
+        }
+    }
+
+    private void StopFlushTimer()
+    {
+        lock (_timerGate)
+        {
+            if (_flushTimer?.Enabled ?? false)
+                _flushTimer?.Stop();
+        }
+    }
+
+    private void OnFlushTimer()
+    {
+        // A pass still running (a slow cluster) is not joined by a second one: this tick is skipped.
+        FlushAllTenants(wait: false);
+        // Live, and nothing left over from the hand-over: the timer has no more work.
+        if (NoDelay && PendingWrites == 0)
+            StopFlushTimer();
+    }
+
+    /// <summary>
+    /// The subscription caught up: from now on a write goes straight to Elasticsearch. What the buffer still holds is
+    /// flushed first; if Elasticsearch does not take it, it stays buffered — read first, and sent again on a timer —
+    /// until it does, rather than being stranded in memory for the life of the process.
+    /// </summary>
+    public void WithNoDelay()
+    {
+        _interval = 0;
+        FlushAllTenants();
+        if (_timing)
+        {
+            _timing = false;
+            var c = CatchUpCalls;
+            Logger.LogInformation("{Index}: the catch-up's store calls: {Gets} GETs {GetMs} ms, {Refreshes} refreshes {RefreshMs} ms, {Searches} searches {SearchMs} ms, {Bulks} bulk writes of {BulkDocs} docs {BulkMs} ms, {Clones} clones {CloneMs} ms",
+                IndexName, c.Gets, c.GetMs, c.Refreshes, c.RefreshMs, c.Searches, c.SearchMs, c.Bulks, c.BulkDocs, c.BulkMs, c.Clones, c.CloneMs);
+        }
+        if (PendingWrites == 0)
+        {
+            StopFlushTimer();
+            return;
+        }
+        Logger.LogError("{Index}: {Pending} document(s) could not be flushed at the hand-over to live and stay buffered until Elasticsearch takes them",
+            IndexName, PendingWrites);
+        StartFlushTimer(DrainIntervalMs);
+    }
+
+    /// <inheritdoc />
+    public bool WritesSynchronously => NoDelay;
+
+    /// <inheritdoc />
+    public int PendingWrites => _buffers.Values.Sum(b => b.Docs.Count);
+
+    /// <inheritdoc />
+    public event Action? FlushStarting;
+
+    /// <inheritdoc />
+    public event Action? FlushSucceeded;
+
+    // ── indices ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Ensures the per-tenant index exists. Default behaviour creates it on first use; override only when a
+    /// subclass needs custom mappings/settings at creation time.
+    /// </summary>
+    protected virtual void Init(string tenantId) => EnsureIndex(GetIndexName(tenantId));
+
+    /// <summary>
+    /// Resolves the target index for a single write. Defaults to the tenant index; override to route a
+    /// document elsewhere (e.g. a regional shard derived from a field on the document). A repo that routes this
+    /// way reads a document back with <see cref="TryGetFrom"/>, naming the same index.
+    /// </summary>
+    protected virtual string ResolveWriteIndex(T doc, string? tenantId) => GetIndexName(tenantId);
+
+    /// <summary>Creates <paramref name="indexName"/> if it does not already exist.</summary>
+    protected void EnsureIndex(string indexName)
+    {
+        if (_knownIndices.TryGetValue(indexName, out var confirmedAt) && Environment.TickCount64 - confirmedAt < RecheckIndexAfterMs)
+            return;
+        var exists = MyElasticClient.Indices.Exists(indexName);
+        if (!exists.Exists)
+        {
+            var create = MyElasticClient.Indices.Create(indexName);
+            // Left unconfirmed when it could not be created: the next write asks again.
+            if (!create.IsSuccess() && create.ElasticsearchServerError?.Error?.Type != "resource_already_exists_exception")
+            {
+                Logger.LogError("Failed to create index {Index}: {Info}", indexName, create.DebugInformation);
+                return;
+            }
+        }
+        _knownIndices[indexName] = Environment.TickCount64;
+    }
+
+    public void Dispose()
+    {
+        lock (_timerGate)
+        {
+            _flushTimer?.Stop();
+            _flushTimer?.Dispose();
+        }
+    }
+
+    // ── writes ───────────────────────────────────────────────────────────────
+
+    public void Index(T doc)
+    {
+        Index(doc, null);
+    }
+
+    public void Index(T doc, string? tenantId)
+    {
+        if (NoDelay)
+        {
+            var index = ResolveWriteIndex(doc, tenantId);
+            var buffer = GetBuffer(tenantId);
+            // Under the buffer's lock: a drain still in flight must not land an older copy on top of this write.
+            lock (buffer.Lock)
+            {
+                EnsureIndex(index);
+                // Refresh.False (not WaitFor): WaitFor blocks each write until the index's next refresh (~1s),
+                // which on the single ordered subscription serialises live projection to ~1 doc/sec (a 40-period
+                // refresh took ~40s). The read model is consumed cross-process (eventual consistency is fine), and
+                // the in-process readers are real-time anyway: Get-by-id (TryGet) serves from the translog, and the
+                // search-based readers refresh the index explicitly first (see Find / AnalysisDocumentRepo.GetAgentSignals).
+                // So a per-write refresh wait is pure dead time.
+                var resp = MyElasticClient.Index(doc, d => d
+                    .Index(index)
+                    .Id(doc.Id)
+                    .Refresh(Elastic.Clients.Elasticsearch.Refresh.False));
+                CheckResponse(resp);
+                // A copy still held from a flush that failed is older than this write, and is now superseded.
+                buffer.Docs.TryRemove(doc.Id, out _);
+            }
+            return;
+        }
+        IndexToBuffer(doc, tenantId);
+    }
+
+    public void IndexMany(IEnumerable<T> docs, string? tenantId)
+    {
+        var documents = docs.ToArray();
+        if (documents.Length == 0) return;
+        if (NoDelay)
+        {
+            var buffer = GetBuffer(tenantId);
+            lock (buffer.Lock)
+            {
+                var writes = documents.Select(d => new PendingWrite(d.Id, d, ResolveWriteIndex(d, tenantId))).ToList();
+                foreach (var index in writes.Select(w => w.Index).Distinct())
+                    EnsureIndex(index);
+                SendLive(buffer, writes);
+            }
+            return;
+        }
+        foreach (var doc in documents)
+            IndexToBuffer(doc, tenantId);
+    }
+
+    // A COPY goes into the buffer: the flush serialises buffered documents on its own thread, so the instance the
+    // handler holds (and may keep changing) must never be the one that is flushed.
+    private void IndexToBuffer(T doc, string? tenantId)
+    {
+        var buffer = GetBuffer(tenantId);
+        var copy = Clone(doc)!;
+        lock (buffer.Lock)
+            buffer.Docs[doc.Id] = copy;
+    }
+
+    public void Remove(string id)
+    {
+        Remove(id, null);
+    }
+
+    public void Remove(string id, string? tenantId)
+    {
+        if (NoDelay)
+        {
+            var buffer = GetBuffer(tenantId);
+            lock (buffer.Lock)
+            {
+                var indexName = GetIndexName(tenantId);
+                var resp = MyElasticClient.Delete<T>(id, d => d.Index(indexName));
+                // Already absent is what a delete wants: a replayed archive must not fail the event.
+                if (!resp.IsValidResponse && resp.ApiCallDetails?.HttpStatusCode != 404)
+                    CheckResponse(resp);
+                buffer.Docs.TryRemove(id, out _);
+            }
+            return;
+        }
+        RemoveToBuffer(id, tenantId);
+    }
+
+    public void RemoveMany(IEnumerable<string> ids, string tenantId)
+    {
+        var documents = ids.ToArray();
+        if (documents.Length == 0) return;
+        if (NoDelay)
+        {
+            var buffer = GetBuffer(tenantId);
+            lock (buffer.Lock)
+            {
+                var indexName = GetIndexName(tenantId);
+                SendLive(buffer, documents.Select(id => new PendingWrite(id, null, indexName)).ToList());
+            }
+            return;
+        }
+        foreach (var id in documents)
+            RemoveToBuffer(id, tenantId);
+    }
+
+    private void RemoveToBuffer(string id, string? tenantId)
+    {
+        var buffer = GetBuffer(tenantId);
+        lock (buffer.Lock)
+        {
+            if (CacheOnlyCatchup)
+                buffer.Docs.Remove(id, out _);
+            else
+                buffer.Docs[id] = null;
+        }
+    }
+
+    /// <summary>
+    /// Deletes a document from ONE named index — for a repo that routes documents to their own index and is
+    /// removing the copy it located there (an archive, the old home of a document that moved). A buffered write
+    /// that would land in that same index is the document being removed, and goes with it; one routed elsewhere is
+    /// the document's new home and stays. A delete Elasticsearch did not take fails the event, like a live write:
+    /// dropping the buffered copy anyway would leave the stored one in place with nothing left to remove it.
+    /// </summary>
+    protected void RemoveFrom(string id, string? tenantId, string index)
+    {
+        var buffer = GetBuffer(tenantId);
+        lock (buffer.Lock)
+        {
+            if (!CacheOnlyCatchup)
+            {
+                var resp = MyElasticClient.Delete<T>(id, d => d.Index(index));
+                if (!resp.IsValidResponse && resp.ApiCallDetails?.HttpStatusCode != 404)
+                    throw new InvalidOperationException($"Could not remove {id} from {index}: {resp.DebugInformation}");
+            }
+            if (buffer.Docs.TryGetValue(id, out var buffered) && buffered is not null && ResolveWriteIndex(buffered, tenantId) == index)
+                buffer.Docs.TryRemove(id, out _);
+        }
+    }
+
+    // ── reads ────────────────────────────────────────────────────────────────
+
+    public bool TryGet(string id, [NotNullWhen(true)] out T? doc)
+    {
+        return TryGet(id, null, out doc);
+    }
+
+    public bool TryGet(string id, string? tenantId, [NotNullWhen(true)] out T? doc)
+    {
+        return TryGetFrom(id, tenantId, null, out doc);
+    }
+
+    /// <summary>
+    /// A document by id: what the write buffer holds for it, else what Elasticsearch holds in
+    /// <paramref name="index"/> (the tenant index when null). The caller gets its own copy.
+    /// </summary>
+    protected bool TryGetFrom(string id, string? tenantId, string? index, [NotNullWhen(true)] out T? doc)
+    {
+        // A missing id is a miss, not a crash: handlers derive ids from event data that may be absent, and both the
+        // buffer (a null key) and Elasticsearch (an id is required) throw on it, which would fail the whole event.
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            Logger.LogError("{Repo}: a read with a null or empty id was treated as not found", GetType().Name);
+            doc = null;
+            return false;
+        }
+
+        var buffer = GetBuffer(tenantId);
+        lock (buffer.Lock)
+        {
+            if (buffer.Docs.TryGetValue(id, out var buffered))
+            {
+                doc = Clone(buffered);
+                return doc is not null;
+            }
+            if (CacheOnlyCatchup)
+            {
+                doc = null;
+                return false;
+            }
+            var indexName = index ?? GetIndexName(tenantId);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var response = MyElasticClient.Get<T>(id, g => g.Index(indexName));
+            Timed(ref _gets, ref _getTicks, sw.ElapsedTicks);
+            doc = response.Found ? response.Source : null;
+            return doc is not null;
+        }
+    }
+
+    /// <summary>
+    /// What the write buffer holds for an id, without asking Elasticsearch. True with a copy = a write is pending;
+    /// true with null = a delete is pending; false = the buffer says nothing and Elasticsearch is the answer.
+    /// </summary>
+    protected bool TryGetBuffered(string id, string? tenantId, out T? doc)
+    {
+        doc = null;
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        var buffer = GetBuffer(tenantId);
+        lock (buffer.Lock)
+        {
+            if (!buffer.Docs.TryGetValue(id, out var buffered)) return false;
+            doc = Clone(buffered);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// A search that sees the write buffer: the buffered documents that satisfy <paramref name="matches"/>, plus the
+    /// tenant index's hits for <paramref name="query"/> that the buffer does not hold (the buffer is the newer truth
+    /// for every id in it, a pending delete included). The two must say the same thing — one in the query DSL, one
+    /// in C# — and keeping them in step is the caller's. A search Elasticsearch did not answer fails the event: half
+    /// an answer would read as "these are all".
+    /// </summary>
+    protected IReadOnlyList<T> Find(string? tenantId, Action<QueryDescriptor<T>> query, Func<T, bool> matches, int size, bool refreshIndex = true)
+    {
+        var buffer = GetBuffer(tenantId);
+        lock (buffer.Lock)
+        {
+            var found = new List<T>();
+            foreach (var (_, buffered) in buffer.Docs)
+                if (buffered is not null && matches(buffered))
+                    found.Add(Clone(buffered)!);
+            if (CacheOnlyCatchup) return found;
+
+            var indexName = GetIndexName(tenantId);
+            var held = buffer.Docs.Keys.ToArray();
+            // Writes use Refresh.False: make what was just written searchable before searching for it.
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (refreshIndex)
+            {
+                MyElasticClient.Indices.Refresh(indexName);
+                Timed(ref _refreshes, ref _refreshTicks, sw.ElapsedTicks);
+                sw.Restart();
+            }
+            var response = MyElasticClient.Search<T>(s =>
+            {
+                s.Indices(indexName).Size(size);
+                if (held.Length == 0)
+                    s.Query(query);
+                else
+                    s.Query(q => q.Bool(b => b
+                        .Must(query)
+                        .MustNot(mn => mn.Ids(i => i.Values(new Ids(held))))));
+            });
+            Timed(ref _searches, ref _searchTicks, sw.ElapsedTicks);
+            if (!response.IsSuccess() || response.Documents is null)
+                throw new InvalidOperationException($"Search on {indexName} failed: {response.DebugInformation}");
+            // The query already leaves the buffered ids out; this keeps the answer right if it ever did not.
+            found.AddRange(response.Documents.Where(d => !buffer.Docs.ContainsKey(d.Id)));
+            return found;
+        }
+    }
+
+    public bool TryGetMany(IEnumerable<string> ids, out IEnumerable<T> docs)
+    {
+        return TryGetMany(ids, null, out docs);
+    }
+
+    public bool TryGetMany(IEnumerable<string> ids, string? tenantId, out IEnumerable<T> docs, bool refreshIndex = true)
+    {
+        WaitForIndex(tenantId);
+        return TryGetMany(ids, tenantId, out docs);
+    }
+
+    public bool TryGetMany(IEnumerable<string> ids, string? tenantId, out IEnumerable<T> docs)
+    {
+        var buffer = GetBuffer(tenantId);
+        lock (buffer.Lock)
+        {
+            var idSet = ids.Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet();
+            // Copies, made here under the lock: a deferred enumeration would read the buffer outside it.
+            var found = new List<T>();
+            foreach (var id in idSet)
+                if (buffer.Docs.TryGetValue(id, out var buffered) && buffered is not null)
+                    found.Add(Clone(buffered)!);
+            if (!CacheOnlyCatchup)
+            {
+                var indexName = GetIndexName(tenantId);
+                foreach (var id in idSet.Where(id => !buffer.Docs.ContainsKey(id)))
+                {
+                    var response = MyElasticClient.Get<T>(id, g => g.Index(indexName));
+                    if (response.Found && response.Source != null)
+                        found.Add(response.Source);
+                }
+            }
+            docs = found;
+            return found.Count > 0;
+        }
+    }
+
+    // A read never hands out a buffered instance, and a write never buffers the caller's: the flush serialises
+    // buffered documents on its own thread, and a handler that changes a document and then abandons it must not
+    // have changed what is read next. The copy goes through the serialiser Elasticsearch itself round-trips
+    // documents with, so a buffered read is the same document a live read would be.
+    private T? Clone(T? doc)
+    {
+        if (doc is null) return null;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try { return CloneThroughJson(doc); }
+        finally { Timed(ref _clones, ref _cloneTicks, sw.ElapsedTicks); }
+    }
+
+    private T CloneThroughJson(T doc)
+    {
+        var serializer = MyElasticClient.ElasticsearchClientSettings.SourceSerializer;
+        using var stream = new MemoryStream();
+        serializer.Serialize(doc, stream);
+        stream.Position = 0;
+        return serializer.Deserialize<T>(stream)!;
+    }
+
+    // ── flushing ─────────────────────────────────────────────────────────────
+
+    private readonly record struct PendingWrite(string Id, T? Doc, string Index);
+
+    /// <summary>
+    /// One pass over every tenant's write buffer. True when the pass left nothing held for retry — only then is
+    /// <see cref="FlushSucceeded"/> raised. False also when another pass was running and this one did not wait.
+    /// </summary>
+    internal bool FlushAllTenants(bool wait = true)
+    {
+        if (wait)
+            Monitor.Enter(_flushPass);
+        else if (!Monitor.TryEnter(_flushPass))
+            return false;
+        try
+        {
+            FlushStarting?.Invoke();
+            var clean = true;
+            foreach (var key in _buffers.Keys)
+            {
+                try
+                {
+                    clean &= Flush(key);
+                }
+                catch (Exception e)
+                {
+                    // A timer thread has nobody to catch for it; what was not flushed is still in the buffer.
+                    clean = false;
+                    Logger.LogError(e, "{Index}: flush failed: {Reason}", IndexName, e.GetBaseException().Message);
+                }
+            }
+            if (clean)
+                FlushSucceeded?.Invoke();
+            return clean;
+        }
+        finally
+        {
+            Monitor.Exit(_flushPass);
+        }
+    }
+
+    private bool Flush(string key)
+    {
+        if (!_buffers.TryGetValue(key, out var buffer) || buffer.Docs.IsEmpty)
+            return true;
+        lock (buffer.Lock)
+        {
+            var tenantIndex = GetIndexName(key);
+            // Every buffered document goes through the SAME resolver the live path uses: a repo that routes per
+            // document (Analysing: one regional index per exchange) flushes each to its own index.
+            var writes = buffer.Docs
+                .Select(entry => new PendingWrite(entry.Key, entry.Value, entry.Value is null ? tenantIndex : ResolveWriteIndex(entry.Value, key)))
+                .ToList();
+            if (writes.Count == 0) return true;
+            foreach (var index in writes.Where(w => w.Doc is not null).Select(w => w.Index).Distinct())
+                EnsureIndex(index);
+
+            var swBulk = System.Diagnostics.Stopwatch.StartNew();
+            var outcome = Send(writes);
+            Timed(ref _bulks, ref _bulkTicks, swBulk.ElapsedTicks);
+            if (_timing) Interlocked.Add(ref _bulkDocs, writes.Count);
+
+            // What Elasticsearch acknowledged — and what it refused for good — leaves the buffer. What it did not
+            // answer for stays: still read first, and sent again on the next pass.
+            foreach (var write in writes)
+                if (!outcome.Held.Contains(write.Id))
+                    buffer.Docs.TryRemove(write.Id, out _);
+
+            var written = writes.Count - outcome.Held.Count - outcome.RefusedIds.Count;
+            if (written > 0)
+                Logger.LogInformation("Sync service {TenantId}-{IndexName} flushed {Count} docs across {Indices} index(es)",
+                    key, IndexName, written, writes.Select(w => w.Index).Distinct().Count());
+            if (outcome.Held.Count > 0)
+                Logger.LogError("Sync service {TenantId}-{IndexName}: {Count} document(s) were not acknowledged and stay buffered for the next flush",
+                    key, IndexName, outcome.Held.Count);
+            return outcome.Held.Count == 0;
+        }
+    }
+
+    private sealed class BulkOutcome
+    {
+        /// <summary>Ids Elasticsearch did not answer for, or answered with a failure that may pass: to send again.</summary>
+        public HashSet<string> Held { get; } = [];
+        /// <summary>Documents Elasticsearch refused as they are (400): sending them again cannot succeed.</summary>
+        public HashSet<string> RefusedIds { get; } = [];
+        public string? FirstFailure { get; set; }
+    }
+
+    // Sends writes in bounded batches and says, per write, whether it landed. Never throws.
+    private BulkOutcome Send(IReadOnlyList<PendingWrite> writes)
+    {
+        var outcome = new BulkOutcome();
+        foreach (var batch in writes.Chunk(BulkBatchSize))
+        {
+            BulkResponse? response = null;
+            string? failure = null;
+            try
+            {
+                response = MyElasticClient.Bulk(b =>
+                {
+                    foreach (var write in batch)
+                    {
+                        if (write.Doc is null)
+                            b.Delete<T>(d => d.Id(write.Id).Index(write.Index));
+                        else
+                            b.Index<T>(write.Doc, i => i.Id(write.Id).Index(write.Index));
+                    }
+                });
+            }
+            catch (Exception e)
+            {
+                failure = e.GetBaseException().Message;
+            }
+
+            // The request itself failed (a timeout, a refused body, a 5xx): nothing in it is known to have landed.
+            // A response with no server error and no items is exactly that — never "no errors".
+            var status = response?.ApiCallDetails?.HttpStatusCode;
+            if (response is null || status is not (>= 200 and < 300) || response.Items is null || response.Items.Count != batch.Length)
+            {
+                failure ??= response?.ElasticsearchServerError?.Error?.Reason
+                            ?? response?.ApiCallDetails?.OriginalException?.GetBaseException().Message
+                            ?? $"HTTP {status?.ToString() ?? "no response"}";
+                Logger.LogError("Bulk request to {Index} failed for {Count} document(s): {Reason}", IndexName, batch.Length, failure);
+                outcome.FirstFailure ??= failure;
+                foreach (var write in batch)
+                    outcome.Held.Add(write.Id);
+                continue;
+            }
+
+            // Items come back in request order.
+            var items = response.Items.ToList();
+            for (var i = 0; i < batch.Length; i++)
+            {
+                var write = batch[i];
+                var item = items[i];
+                if (item.Status is >= 200 and < 300) continue;
+                // A delete of a document that is already absent is what the delete wanted.
+                if (write.Doc is null && item.Status == 404) continue;
+
+                var reason = item.Error?.Reason ?? $"status {item.Status}";
+                outcome.FirstFailure ??= reason;
+                if (item.Status == 400)
+                {
+                    // Refused as it is (a mapping it cannot satisfy): retrying can never succeed, and holding it
+                    // would hold the checkpoint with it for good. The live path skips such an event the same way.
+                    outcome.RefusedIds.Add(write.Id);
+                    Logger.LogError("Elasticsearch refused document {Id} in index {Index} — dropped: {Reason}", write.Id, write.Index, reason);
+                }
+                else
+                {
+                    outcome.Held.Add(write.Id);
+                    Logger.LogError("Bulk operation failed for document {Id} in index {Index}: {Reason}", write.Id, write.Index, reason);
+                }
+            }
+        }
+        return outcome;
+    }
+
+    // The live bulk path. Every write Elasticsearch acknowledged supersedes a copy still held from a failed flush —
+    // whatever happened to the others, or a later drain would put the older copy back over it. Then a write that did
+    // not land fails the event, like a single live write does.
+    private void SendLive(WriteBuffer buffer, IReadOnlyList<PendingWrite> writes)
+    {
+        var outcome = Send(writes);
+        foreach (var write in writes)
+            if (!outcome.Held.Contains(write.Id) && !outcome.RefusedIds.Contains(write.Id))
+                buffer.Docs.TryRemove(write.Id, out _);
+        if (outcome.Held.Count > 0 || outcome.RefusedIds.Count > 0)
+            throw new InvalidOperationException(
+                $"Elasticsearch bulk operation failed for {outcome.Held.Count + outcome.RefusedIds.Count} of {writes.Count} document(s): {outcome.FirstFailure}");
+    }
+
+    // ── helpers ──────────────────────────────────────────────────────────────
+
+    private WriteBuffer GetBuffer(string? tenantId)
+    {
+        var key = GetKey(tenantId);
+        return _buffers.GetOrAdd(key, _ =>
+        {
+            if (tenantId is not null) Init(tenantId);
+            return new WriteBuffer();
+        });
+    }
+
+    private string GetKey(string? tenantId)
+    {
+        return _multiTenant && !string.IsNullOrWhiteSpace(tenantId) ? tenantId.ToLower() : "default";
+    }
+
+    protected string GetIndexName(string? tenantId)
+    {
+        var indexName = IndexName;
+        if (_multiTenant)
+            indexName = string.IsNullOrWhiteSpace(tenantId) ? $"default-{IndexName}" : $"{tenantId.ToLower()}-{IndexName}";
+        else if (!IndexName.StartsWith(DefaultIndexPrefix))
+            indexName = $"{DefaultIndexPrefix}-{IndexName}";
+        return indexName;
+    }
+
+    private static void CheckResponse(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse response)
+    {
+        if (response == null || response.IsValidResponse is false)
+        {
+            throw new InvalidOperationException(response?.DebugInformation ?? "Elasticsearch operation failed.");
+        }
+    }
+
+    // The write buffer of one tenant. Null = a pending delete. Private: nothing outside this class reads or writes
+    // it directly — that is what keeps every read and every write on the contract above.
+    private sealed class WriteBuffer
+    {
+        public object Lock { get; } = new();
+        public readonly ConcurrentDictionary<string, T?> Docs = new();
+    }
+
+    public void WaitForIndex(string? tenantId)
+    {
+        var indexName = GetIndexName(tenantId);
+        MyElasticClient.Indices.Refresh(indexName);
+    }
+
+    public void DeleteIndex(string tenantId)
+    {
+        var indexName = GetIndexName(tenantId);
+        _buffers.TryRemove(GetKey(tenantId), out _);
+        MyElasticClient.Indices.Delete(indexName);
+        _knownIndices.TryRemove(indexName, out _);
+        Logger.LogInformation($"Deleted index {indexName}");
+    }
+}

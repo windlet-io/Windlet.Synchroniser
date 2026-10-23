@@ -1,0 +1,33 @@
+using System.Text.Json;
+
+namespace Core;
+
+/// <summary>
+/// What every Synion projection needs from an event's metadata: the stream key, the tenant that owns it, when it applied, and
+/// who sent the command that caused it (Synion.Docs#98: sender-id and sender-kind, page | agent | admin | system; null when the
+/// command named none — one a component started itself, or one older than the sender).
+/// </summary>
+public readonly record struct EventContext(string CorrelationId, string? TenantId, DateTime Applies, string? SenderId = null, string? SenderKind = null)
+{
+    /// <summary>The tenant is the metadata's `tenant-id` (every Synion component stamps it), never a default; a missing stamp is a projection gap to log, not to guess.</summary>
+    public static EventContext From(JsonElement metadata, DateTime? fallbackApplies = null)
+    {
+        var correlationId = metadata.GetCorrelationId();
+        metadata.TryGetTenantId(out var tenantId, useDefault: false);
+        var applies = metadata.TryGetApplies(out var a) && a > DateTime.UnixEpoch ? a : fallbackApplies ?? DateTime.UtcNow;
+        return new EventContext(correlationId, string.IsNullOrWhiteSpace(tenantId) ? null : tenantId.Trim().ToLowerInvariant(), applies,
+            Text(metadata, "sender-id"), Text(metadata, "sender-kind")?.ToLowerInvariant());
+    }
+
+    private static string? Text(JsonElement el, string name) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String
+            && v.GetString() is string s && s.Trim().Length > 0 ? s.Trim() : null;
+}
+
+/// <summary>The flat-document rule: structured sub-data travels as one JSON string field (PascalCase, the platform's dialect).</summary>
+public static class Flat
+{
+    private static readonly JsonSerializerOptions Options = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+    public static string Json<T>(T value) => JsonSerializer.Serialize(value, Options);
+    public static T? Parse<T>(string? json) => string.IsNullOrWhiteSpace(json) ? default : JsonSerializer.Deserialize<T>(json, Options);
+}
