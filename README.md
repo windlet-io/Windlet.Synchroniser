@@ -116,7 +116,8 @@ start left (1 resumes from the position stream, 2 starts live).
 
 The tests need nothing: the folds run over an in-memory store (`PlatformTests`), the store over a fake Elasticsearch
 (`DocumentRepoTests`, `SharedIndexTests`), the subscription's dispatch (`FoldAsync`: what is passed over, a lane's old account
-skipped, a fold the store failed tried again after 1, 2 and 4 seconds) in `DispatchTests`, and the catch-up runs the real
+skipped, a fold the store could not serve tried again, backing off to every 30 seconds, until it lands, so no later event
+moves the checkpoint past it; a fold the store refuses as it is logged and passed at once) in `DispatchTests`, and the catch-up runs the real
 service over the real store twice
 (`CatchUpFoldTests`): over the fake, and over a local Elasticsearch wherever one answers on loopback, in one throwaway
 replica-less index deleted after each test.

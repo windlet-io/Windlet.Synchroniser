@@ -387,7 +387,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             {
                 var resp = MyElasticClient.Delete<T>(StoredId(id, tenantId), d => d.Index(index));
                 if (!resp.IsValidResponse && resp.ApiCallDetails?.HttpStatusCode != 404)
-                    throw new InvalidOperationException($"Could not remove {LogId(StoredId(id, tenantId))} from {index}: {Answer(resp)}");
+                    throw Failure($"Could not remove {LogId(StoredId(id, tenantId))} from {index}", resp, StoredId(id, tenantId));
             }
             if (buffer.Docs.TryGetValue(id, out var buffered) && buffered is not null && ResolveWriteIndex(buffered, tenantId) == index)
                 buffer.Docs.TryRemove(id, out _);
@@ -439,7 +439,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             var response = MyElasticClient.Get<T>(StoredId(id, tenantId), g => g.Index(indexName));
             Timed(ref _gets, ref _getTicks, sw.ElapsedTicks);
             if (!response.Found && response.ApiCallDetails?.HttpStatusCode != 404)
-                throw new InvalidOperationException($"Get of {LogId(StoredId(id, tenantId))} from {indexName} failed: {Answer(response)}");
+                throw Failure($"Get of {LogId(StoredId(id, tenantId))} from {indexName} failed", response, StoredId(id, tenantId));
             doc = response.Found ? response.Source : null;
             return doc is not null;
         }
@@ -506,7 +506,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             });
             Timed(ref _searches, ref _searchTicks, sw.ElapsedTicks);
             if (!response.IsSuccess() || response.Documents is null)
-                throw new InvalidOperationException($"Search on {indexName} failed: {Answer(response)}");
+                throw Failure($"Search on {indexName} failed", response);
             // The query already leaves the buffered ids out; this keeps the answer right if it ever did not.
             found.AddRange(response.Documents.Where(d => !buffer.Docs.ContainsKey(d.Id)));
             return found;
@@ -541,6 +541,8 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 foreach (var id in idSet.Where(id => !buffer.Docs.ContainsKey(id)))
                 {
                     var response = MyElasticClient.Get<T>(StoredId(id, tenantId), g => g.Index(indexName));
+                    if (!response.Found && response.ApiCallDetails?.HttpStatusCode != 404)
+                        throw Failure($"Get of {LogId(StoredId(id, tenantId))} from {indexName} failed", response, StoredId(id, tenantId));
                     if (response.Found && response.Source != null)
                         found.Add(response.Source);
                 }
@@ -711,7 +713,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 // A delete of a document that is already absent is what the delete wanted.
                 if (write.Doc is null && item.Status == 404) continue;
 
-                var reason = item.Error?.Reason ?? $"status {item.Status}";
+                var reason = Scrub(item.Error?.Reason, write.StoredId) ?? $"status {item.Status}";
                 outcome.FirstFailure ??= reason;
                 if (item.Status == 400)
                 {
@@ -739,9 +741,11 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         foreach (var write in writes)
             if (!outcome.Held.Contains(write.Id) && !outcome.RefusedIds.Contains(write.Id))
                 buffer.Docs.TryRemove(write.Id, out _);
-        if (outcome.Held.Count > 0 || outcome.RefusedIds.Count > 0)
-            throw new InvalidOperationException(
-                $"Elasticsearch bulk operation failed for {outcome.Held.Count + outcome.RefusedIds.Count} of {writes.Count} document(s): {outcome.FirstFailure}");
+        var message = $"Elasticsearch bulk operation failed for {outcome.Held.Count + outcome.RefusedIds.Count} of {writes.Count} document(s): {outcome.FirstFailure}";
+        if (outcome.Held.Count > 0)
+            throw new StoreUnavailableException(message);
+        if (outcome.RefusedIds.Count > 0)
+            throw new InvalidOperationException(message);
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
@@ -791,17 +795,44 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     private void CheckResponse(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse response, string storedId)
     {
         if (response == null || response.IsValidResponse is false)
-            throw new InvalidOperationException($"Elasticsearch did not take {LogId(storedId)}: {Answer(response)}");
+            throw Failure($"Elasticsearch did not take {LogId(storedId)}", response, storedId);
     }
 
-    /// <summary>What Elasticsearch answered, without the request it answered (no URL, no body).</summary>
-    private static string Answer(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse? response)
+    /// <summary>
+    /// The exception a call Elasticsearch did not answer as asked fails the event with: refused (a 4xx other than a timeout or a
+    /// throttle: the request can never succeed as it is) or <see cref="StoreUnavailableException"/> (no answer, a 5xx, a 408 or
+    /// a 429: the same request may succeed in a moment). It says what Elasticsearch answered, never the request.
+    /// </summary>
+    private Exception Failure(string what, Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse? response, string? storedId = null)
+    {
+        var message = $"{what}: {Answer(response, storedId)}";
+        return response?.ApiCallDetails?.HttpStatusCode is >= 400 and < 500 and not 408 and not 429
+            ? new InvalidOperationException(message)
+            : new StoreUnavailableException(message);
+    }
+
+    /// <summary>What Elasticsearch answered, without the request it answered (no URL, no body), scrubbed (<see cref="Scrub"/>).</summary>
+    private string Answer(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse? response, string? storedId = null)
     {
         if (response is null) return "no response";
         var status = response.ApiCallDetails?.HttpStatusCode?.ToString() ?? "no status";
         var error = response.ElasticsearchServerError?.Error;
-        var cause = error is not null ? $"{error.Type}: {error.Reason}" : response.ApiCallDetails?.OriginalException?.GetType().Name ?? "no error body";
+        var cause = error is not null ? $"{error.Type}: {Scrub(error.Reason, storedId)}" : response.ApiCallDetails?.OriginalException?.GetType().Name ?? "no error body";
         return $"HTTP {status}, {cause}";
+    }
+
+    /// <summary>
+    /// Elasticsearch's own words about a document, fit for a log line: they name the document by its stored id (a device code,
+    /// for a registration) and quote the value it could not take (an email, an agent's label). The id becomes its LogId, and
+    /// the quoted value is withheld.
+    /// </summary>
+    private string? Scrub(string? reason, string? storedId)
+    {
+        if (string.IsNullOrEmpty(reason)) return reason;
+        var preview = reason.IndexOf("Preview of field's value", StringComparison.Ordinal);
+        if (preview >= 0) reason = reason[..preview] + "(the value is withheld)";
+        reason = System.Text.RegularExpressions.Regex.Replace(reason, "id '([^']*)'", m => $"id '{LogId(m.Groups[1].Value)}'");
+        return storedId is { Length: > 0 } ? reason.Replace(storedId, LogId(storedId), StringComparison.Ordinal) : reason;
     }
 
     // The write buffer of one tenant. Null = a pending delete. Private: nothing outside this class reads or writes
@@ -833,7 +864,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 .Refresh(true)
                 .Query(q => q.Term(t => t.Field(PartitionField).Value(key))));
             if (!response.IsValidResponse)
-                throw new InvalidOperationException($"Could not forget partition {key} in {indexName}: {Answer(response)}");
+                throw Failure($"Could not forget partition {key} in {indexName}", response);
             Logger.LogInformation("Deleted {Count} document(s) of partition {Partition} from {Index}", response.Deleted, key, indexName);
             return;
         }

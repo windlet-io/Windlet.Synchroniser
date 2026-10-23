@@ -147,8 +147,9 @@ public class SharedIndexTests
         repo.Index(N("x", "held"), Alice);
         _es.Down = true;
 
-        Assert.That(() => repo.TryGet("x", Alice, out _), Throws.InvalidOperationException,
+        Assert.That(() => repo.TryGet("x", Alice, out _), Throws.InstanceOf<StoreUnavailableException>(),
             "a fold that read 'not there' would log a gap and drop the event, or make the document again from nothing");
+        Assert.That(() => repo.TryGetMany(["x"], Alice, out _), Throws.InstanceOf<StoreUnavailableException>());
         _es.Down = false;
         Assert.That(repo.TryGet("missing", Alice, out _), Is.False, "a document Elasticsearch says it does not hold is absent");
     }
@@ -164,7 +165,7 @@ public class SharedIndexTests
         {
             live.Index(new Platform.Model.PlatformDoc { Id = "warm", DocType = "Registration" }, platform);   // the index exists: the failure is the write's own
             _es.FailNextWrites = 1;
-            var failure = Assert.Throws<InvalidOperationException>(() => live.Index(registration, platform))!;
+            var failure = Assert.Catch<InvalidOperationException>(() => live.Index(registration, platform))!;
             Assert.That(failure.ToString(), Does.Not.Contain(deviceCode));
         }
 

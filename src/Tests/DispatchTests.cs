@@ -66,13 +66,40 @@ public class DispatchTests
     }
 
     [Test]
-    public async Task A_fold_the_store_keeps_failing_is_let_through_after_the_last_attempt()
+    public async Task A_fold_waits_on_the_store_for_as_long_as_it_takes_so_no_later_event_moves_the_checkpoint_past_it()
     {
         await Fold(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
-        _es.FailNextWrites = 4;
+        _es.FailNextWrites = 12;   // more failures than there are delays: the last delay repeats
 
-        Assert.That(async () => await Fold(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, Tenant, T0.AddMinutes(1)), Throws.InvalidOperationException,
-            "four failed attempts: the subscription logs it and counts an error");
+        Assert.That(await Fold(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, Tenant, T0.AddMinutes(1)), Is.True);
+        Assert.That(Account()!.KeyHash, Is.EqualTo(new string('a', 64)));
+        Assert.That(_log.Errors.Count(e => e.Contains("trying again")), Is.EqualTo(12));
+    }
+
+    [Test]
+    public async Task A_fold_the_store_refuses_as_it_is_is_let_through_at_once()
+    {
+        await Fold(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
+        _es.FailNextWrites = 1;
+        _es.FailWritesWith = 400;
+
+        Assert.That(async () => await Fold(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, Tenant, T0.AddMinutes(1)),
+            Throws.InvalidOperationException, "a refusal can never succeed as it is: the subscription logs it and goes on");
+        Assert.That(_log.Errors.Count(e => e.Contains("trying again")), Is.Zero);
+    }
+
+    [Test]
+    public void A_fold_waiting_on_the_store_stops_with_the_service()
+    {
+        using var stopping = new CancellationTokenSource();
+        _sut.RetryDelays = [TimeSpan.FromMinutes(5)];
+        _es.Down = true;
+        var (data, metadata) = Recorded(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, Tenant, T0);
+        var folding = _sut.FoldAsync(nameof(ApiKeyGeneratedV1), T0, data, metadata, stopping.Token);
+        stopping.Cancel();
+
+        Assert.That(async () => await folding, Throws.InstanceOf<OperationCanceledException>());
+        _es.Down = false;
     }
 
     [Test]

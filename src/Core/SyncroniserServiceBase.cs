@@ -317,6 +317,10 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
             if (LiveProcessingStarted)
                 Logger.LogInformation($"{CallingNamespace}: Handled {evt.Event.EventType} EventId: '{evt.Event.EventId}' (index: '{_indexer?.IndexName}')");
         }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            // Stopping while a fold waited on the store: not a failure of the event, which the next start replays.
+        }
         catch (Exception e)
         {
             Logger.LogError(e, $"{CallingNamespace}.{evt.Event.EventType}|{e.GetBaseException().Message}");
@@ -324,14 +328,17 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
         }
     }
 
-    /// <summary>How long to wait before each new attempt at a fold that failed: a store that answers again within these is never a lost event.</summary>
-    internal TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
+    /// <summary>How long to wait before each new attempt at a fold the store could not serve; the last is repeated for as long as it takes.</summary>
+    internal TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(16), TimeSpan.FromSeconds(30)];
 
     /// <summary>
     /// One recorded event through its handler, as the subscription hands it over (data and metadata as stored): the event types
-    /// nobody folds and the ignored sources are skipped, a lane's throwaway account is skipped while catching up (TestAccounts),
-    /// and a fold that fails is tried again after each of <see cref="RetryDelays"/> before the failure is let through. A fold
-    /// reads what it folds onto and writes the whole document, so trying it again is the same fold. True when the handler ran.
+    /// nobody folds and the ignored sources are skipped, a lane's throwaway account is skipped while catching up (TestAccounts).
+    /// A fold the store could not serve (<see cref="StoreUnavailableException"/>) is tried again after each of
+    /// <see cref="RetryDelays"/>, then every last delay, until it lands or the service stops: the subscription waits on it, so no
+    /// later event moves the checkpoint past it. A fold reads what it folds onto and writes the whole document, so trying it
+    /// again is the same fold. Any other failure can never succeed as it is (a document refused, an event missing what the fold
+    /// needs) and is let through at once, to be logged. True when the handler ran.
     /// </summary>
     internal async Task<bool> FoldAsync(string eventType, DateTime recorded, string dataJson, string metaDataJson, CancellationToken cancellationToken = default)
     {
@@ -358,10 +365,11 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
                 handler(data, metaData);
                 return true;
             }
-            catch (Exception e) when (attempt < RetryDelays.Length && !cancellationToken.IsCancellationRequested)
+            catch (StoreUnavailableException e) when (!cancellationToken.IsCancellationRequested)
             {
-                Logger.LogError("{Namespace}.{Event} failed ({Reason}); trying again in {Delay} s", CallingNamespace, eventType, e.GetBaseException().Message, RetryDelays[attempt].TotalSeconds);
-                await Task.Delay(RetryDelays[attempt], cancellationToken);
+                var delay = RetryDelays.Length == 0 ? TimeSpan.Zero : RetryDelays[Math.Min(attempt, RetryDelays.Length - 1)];
+                Logger.LogError("{Namespace}.{Event} failed ({Reason}); trying again in {Delay} s (attempt {Attempt})", CallingNamespace, eventType, e.Message, delay.TotalSeconds, attempt + 1);
+                await Task.Delay(delay, cancellationToken);
             }
         }
     }

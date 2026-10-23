@@ -333,7 +333,7 @@ public class DocumentRepoTests
         _es.BulkStatus = null;
         _es.BulkItemStatus["b"] = 429;
 
-        Assert.That(() => _repo.IndexMany([N("a", "live, newer"), N("b", "live, newer")], Tenant), Throws.InvalidOperationException,
+        Assert.That(() => _repo.IndexMany([N("a", "live, newer"), N("b", "live, newer")], Tenant), Throws.InstanceOf<InvalidOperationException>(),
             "one of the two did not land: the event fails");
         Assert.Multiple(() =>
         {
@@ -353,7 +353,7 @@ public class DocumentRepoTests
         _repo.Index(N("a", "x", shelf: "emea"), Tenant);
         _es.Down = true;
 
-        Assert.That(() => _repo.RemoveFromShelf("a", "emea"), Throws.InvalidOperationException);
+        Assert.That(() => _repo.RemoveFromShelf("a", "emea"), Throws.InstanceOf<InvalidOperationException>());
         Assert.That(_repo.PendingWrites, Is.EqualTo(1), "dropped anyway, the stored copy would stay with nothing left to remove it");
     }
 
@@ -363,7 +363,7 @@ public class DocumentRepoTests
         _repo.Index(N("a", "wanted"), Tenant);
         _es.Down = true;
 
-        Assert.That(() => _repo.WithText("wanted"), Throws.InvalidOperationException, "half an answer would read as 'these are all'");
+        Assert.That(() => _repo.WithText("wanted"), Throws.InstanceOf<InvalidOperationException>(), "half an answer would read as 'these are all'");
     }
 
     [Test]
@@ -372,7 +372,7 @@ public class DocumentRepoTests
         _repo.WithNoDelay();
         _es.Down = true;
 
-        Assert.That(() => _repo.Index(N("a", "x"), Tenant), Throws.InvalidOperationException);
+        Assert.That(() => _repo.Index(N("a", "x"), Tenant), Throws.InstanceOf<InvalidOperationException>());
     }
 
     // ── a document routed to its own index ───────────────────────────────────

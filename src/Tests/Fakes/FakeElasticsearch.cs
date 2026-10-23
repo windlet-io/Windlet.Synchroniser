@@ -30,8 +30,9 @@ public sealed class FakeElasticsearch : IDisposable
     public int? BulkStatus { get; set; }
     /// <summary>Inside a bulk, the operation on this document id answers this status and is not applied.</summary>
     public Dictionary<string, int> BulkItemStatus { get; } = new();
-    /// <summary>The next this many writes of one document (PUT or POST to _doc, a bulk) answer 503 and are not applied.</summary>
+    /// <summary>The next this many writes of one document (PUT or POST to _doc, a bulk) answer <see cref="FailWritesWith"/> and are not applied.</summary>
     public int FailNextWrites { get; set; }
+    public int FailWritesWith { get; set; } = 503;
     /// <summary>The body each index was created with, by index.</summary>
     public Dictionary<string, JsonNode?> CreatedWith { get; } = new(StringComparer.Ordinal);
     /// <summary>"METHOD /path" of every request received, in order.</summary>
@@ -131,7 +132,9 @@ public sealed class FakeElasticsearch : IDisposable
         if (writes && FailNextWrites > 0)
         {
             FailNextWrites--;
-            return Error(503, "unavailable_exception", "the fake failed this write as told");
+            // Elasticsearch's own words name the document and quote the value it could not take: so do the fake's.
+            return Error(FailWritesWith, FailWritesWith == 400 ? "document_parsing_exception" : "unavailable_exception",
+                $"failed to parse field [agentLabel] of type [date] in document with id '{(parts.Length == 3 ? parts[2] : "?")}'. Preview of field's value: 'person@company.com'");
         }
         if (parts.Length >= 1 && parts[^1] == "_bulk")
             return Bulk(parts.Length == 2 ? parts[0] : null, body);
@@ -210,7 +213,7 @@ public sealed class FakeElasticsearch : IDisposable
                     ["error"] = new JsonObject
                     {
                         ["type"] = status == 400 ? "document_parsing_exception" : "es_rejected_execution_exception",
-                        ["reason"] = $"the fake answered {status} for this document"
+                        ["reason"] = $"failed to parse field [agentLabel] of type [date] in document with id '{id}'. Preview of field's value: 'person@company.com'"
                     }
                 };
             }
