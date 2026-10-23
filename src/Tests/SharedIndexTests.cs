@@ -219,6 +219,41 @@ public class SharedIndexTests
     }
 
     [Test]
+    public void Ids_that_overlap_each_others_digests_are_each_replaced_by_their_own()
+    {
+        var platform = Platform.SynchroniserService.PlatformTenantId;
+        using var repo = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", Buffered, _log);
+        string[] ids = [$"{platform}:sha", $"{platform}:sha256:ZZZZZZZZZZZZZZZZZZZZZZ", $"{platform}:AB", $"{platform}:ABC"];
+
+        var scrubbed = repo.ScrubAll(string.Join(" and ", ids.Select(i => $"id '{i}'")), ids)!;
+        Assert.That(scrubbed, Is.EqualTo(string.Join(" and ", ids.Select(i => $"id '{Platform.PlatformDocumentRepo.Redacted(i)}'"))));
+    }
+
+    [Test]
+    public void A_bulk_too_large_as_a_whole_is_sent_write_by_write_and_a_write_too_large_alone_is_dropped()
+    {
+        using var repo = new NoteRepo(_es.Client, Buffered, _log);
+        repo.Index(N("a", "one"), Alice);
+        repo.Index(N("b", "two"), Alice);
+        _es.BulkStatus = 413;
+
+        Assert.That((repo.FlushAllTenants(), repo.PendingWrites), Is.EqualTo((true, 0)), "a request that can never pass as it is never holds the buffer and the checkpoint");
+        Assert.That(_log.Errors.Count(e => e.Contains("sending each on its own")), Is.EqualTo(1));
+        _es.BulkStatus = null;
+    }
+
+    [Test]
+    public void A_search_or_a_forgetting_before_the_index_exists_finds_nothing_and_waits_for_nothing()
+    {
+        using var repo = new NoteRepo(_es.Client, Buffered, _log);
+        repo.Index(N("a", "hello"), Alice);   // buffered: the index is made on the tenant's first use, then removed behind the repo
+        _es.Client.Indices.Delete(NotesIndex);
+
+        Assert.That(repo.WithText(Alice, "hello").Select(n => n.Id), Is.EqualTo(new[] { "a" }), "the buffer is the whole answer");
+        Assert.That(() => repo.DeleteIndex(Bob), Throws.Nothing);
+    }
+
+    [Test]
     public void A_document_a_bulk_answered_404_for_is_held_never_dropped()
     {
         using var repo = new NoteRepo(_es.Client, Buffered, _log);

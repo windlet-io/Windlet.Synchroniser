@@ -505,6 +505,9 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                         .MustNot(mn => mn.Ids(i => i.Values(new Ids(held))))));
             });
             Timed(ref _searches, ref _searchTicks, sw.ElapsedTicks);
+            // An index not made yet (or removed behind the service) holds nothing: the buffer is the whole answer.
+            if (IndexMissing(response))
+                return found;
             if (!response.IsSuccess() || response.Documents is null)
                 throw Failure($"Search on {indexName} failed", response);
             // The query already leaves the buffered ids out; this keeps the answer right if it ever did not.
@@ -759,11 +762,15 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
 
     /// <summary>
     /// Whether Elasticsearch refused a request as it is, so sending it again can never succeed: a 400, the request or the
-    /// document itself is wrong. Every other failure may pass (a 5xx, a timeout, a throttle, a credential rotated, a 404 or a 405
+    /// document itself is wrong, or a 413, too large as it is (a whole bulk is then sent again write by write, and only a single
+    /// write too large is dropped). Every other failure may pass (a 5xx, a timeout, a throttle, a credential rotated, a 404 or a 405
     /// from a gateway in front of a cluster being moved) and is held or waited on, never dropped: a document dropped is an event
     /// lost for good once the checkpoint passes it.
     /// </summary>
-    private static bool Refused(int? status) => status == 400;
+    private static bool Refused(int? status) => status is 400 or 413;
+
+    private static bool IndexMissing(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse response) =>
+        response.ApiCallDetails?.HttpStatusCode == 404 && response.ElasticsearchServerError?.Error?.Type == "index_not_found_exception";
 
     // The live bulk path. Every write Elasticsearch acknowledged supersedes a copy still held from a failed flush —
     // whatever happened to the others, or a later drain would put the older copy back over it. Then a write that did
@@ -871,13 +878,11 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         if (string.IsNullOrEmpty(reason)) return reason;
         var preview = reason.IndexOf("Preview of field's value", StringComparison.Ordinal);
         if (preview >= 0) reason = reason[..preview] + "(the value is withheld)";
-        var replaced = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var id in storedIds.Where(i => i.Length > 0).Distinct().OrderByDescending(i => i.Length))
-        {
-            var logged = LogId(id);
-            reason = reason.Replace(id, logged, StringComparison.Ordinal);
-            replaced.Add(logged);
-        }
+        // One pass over the words for every id at once, longest first: what one replacement wrote is never read by another.
+        var ids = storedIds.Where(i => i.Length > 0).Distinct().OrderByDescending(i => i.Length).ToList();
+        var replaced = new HashSet<string>(ids.Select(LogId), StringComparer.Ordinal);
+        if (ids.Count > 0)
+            reason = System.Text.RegularExpressions.Regex.Replace(reason, string.Join("|", ids.Select(System.Text.RegularExpressions.Regex.Escape)), m => LogId(m.Value));
         return System.Text.RegularExpressions.Regex.Replace(reason, "id '([^']*)'",
             m => replaced.Contains(m.Groups[1].Value) ? m.Value : $"id '{LogId(m.Groups[1].Value)}'");
     }
@@ -910,6 +915,8 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             var response = MyElasticClient.DeleteByQuery<T>(indexName, d => d
                 .Refresh(true)
                 .Query(q => q.Term(t => t.Field(PartitionField).Value(key))));
+            if (IndexMissing(response))
+                return;   // no index, nothing of the partition's to forget
             if (!response.IsValidResponse)
                 throw Failure($"Could not forget partition {key} in {indexName}", response);
             Logger.LogInformation("Deleted {Count} document(s) of partition {Partition} from {Index}", response.Deleted, key, indexName);

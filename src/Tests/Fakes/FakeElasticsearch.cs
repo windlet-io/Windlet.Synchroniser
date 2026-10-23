@@ -241,6 +241,9 @@ public sealed class FakeElasticsearch : IDisposable
 
     private (int, string) Search(string indexPattern, string body)
     {
+        // As Elasticsearch: a search naming an index that does not exist (no wildcard) is a 404.
+        if (indexPattern.Split(',').FirstOrDefault(p => !p.EndsWith('*') && !_indices.ContainsKey(p)) is { } missing)
+            return Error(404, "index_not_found_exception", $"no such index [{missing}]");
         var request = string.IsNullOrWhiteSpace(body) ? new JsonObject() : JsonNode.Parse(body)!.AsObject();
         var size = request["size"]?.GetValue<int>() ?? 10;
         var query = request["query"];
