@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.SignalR;
 namespace Windlet.Synchroniser.Hubs;
 
 /// <summary>
-/// The Windlet UI's live channel: /synchub, JoinTenantGroup, LeaveTenantGroup; the projection pushes one named message per change
+/// The live channel for the Windlet UI's pages: /synchub, JoinTenantGroup, LeaveTenantGroup; the projection pushes one named message per change
 /// to the account's group (the lowercase account id), right after the document landed. A connection joins ONLY the group of an
 /// account its person may see: their own (the Hanko session's subject IS the account id), or an organisation they own (the
 /// organisation's Account document names them its owner). Anyone else joins nothing, whatever id they send.

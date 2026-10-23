@@ -253,6 +253,18 @@ public class PlatformTests
     }
 
     [Test]
+    public void A_forgotten_account_is_deleted_and_its_pages_hear_it()
+    {
+        Onboard();
+        var (data, metadata) = Events.Of(new { TenantId = Tenant.ToUpperInvariant() }, Tenant, Tenant, T0.AddDays(1));
+        _sut.ProcessEventAppeared("TenantForgottenV1", data, metadata);
+
+        Assert.That(Holds(Tenant), Is.False);
+        var (told, message) = Told<AccountChanged>().Last();
+        Assert.That((told, message.TenantId, message.Event), Is.EqualTo((Tenant, Tenant, "TenantForgottenV1")));
+    }
+
+    [Test]
     public void An_organisation_tells_its_own_group_and_its_owners()
     {
         Send(new OrganisationOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0, LegalName = "Acme Ltd", Country = "GB", BillingEmail = "b@acme.com" }, Organisation, Organisation);

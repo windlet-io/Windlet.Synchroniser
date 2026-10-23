@@ -24,7 +24,11 @@ KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServic
 
 ## The hub: what the UI is told
 
-The page connects to `/synchub` (SignalR) with the person's Hanko session: the `hanko` cookie when the site and the hub share
+Windlet.Ui does not connect to the hub yet: its live channel today is the API's event stream (its SDLC: "No channel stands
+in for another"), so taking the hub up is a change of the UI's, to be agreed on spec#120. What follows is the contract it
+connects to.
+
+A page connects to `/synchub` (SignalR) with the person's Hanko session: the `hanko` cookie when the site and the hub share
 a host, else a Bearer header or `access_token` on the query (SignalR's `accessTokenFactory`). It calls
 `JoinTenantGroup(accountId)` and listens for the messages by name; `LeaveTenantGroup(accountId)` leaves.
 
@@ -41,6 +45,7 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 | `AccountChanged` | the account; for a new organisation also its owner (with the organisation's id) | onboarded, billing identity set, key issued, closed |
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
+| `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
 
 Orders, workloads and nodes will tell their own messages when their events exist. Settings: `AllowedOrigins` (the site's
 pages: `https://windlet.io`, `https://www.windlet.io`; the dev server on the testbed), `HankoIssuer`, `HankoAudience`

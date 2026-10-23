@@ -150,6 +150,14 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         TellAccount(account, typeof(TEvent).Name, doc.Applies);
     }
 
+    /// <summary>A forgotten account's documents are gone: its open pages hear it, as of any other change.</summary>
+    protected override void HandleTenantForgottenV1(JsonElement data, JsonElement metadata)
+    {
+        base.HandleTenantForgottenV1(data, metadata);
+        if (data.TryGetProperty("TenantId", out var id) && id.GetString() is { Length: > 0 } tenant)
+            TellAccount(Account(tenant), "TenantForgottenV1", EventContext.From(metadata).Applies);
+    }
+
     /// <summary>The account's pages re-read get-account: a GET by id, real-time once the write landed.</summary>
     private void TellAccount(string account, string eventName, DateTime applies) =>
         _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);

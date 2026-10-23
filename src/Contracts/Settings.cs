@@ -5,7 +5,7 @@ namespace Windlet.Synchroniser.Contracts;
 /// (<see cref="PlatformElasticSearchIndex"/>) shared by every account, each document carrying its partition: the
 /// Elasticsearch Windlet writes to is shared with DotQuant and Sudio and near its shard limit, so Windlet takes one index,
 /// never one per account. The position stream is prefixed `windlet-` so it never collides with the siblings' on a shared
-/// event store. The UI's pages listen on the hub this host serves, signed in with their Hanko session.
+/// event store. The hub this host serves tells a page signed in with its Hanko session what changed on its account.
 /// </summary>
 public class Settings
 {

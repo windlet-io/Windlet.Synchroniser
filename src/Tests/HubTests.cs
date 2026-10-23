@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -140,18 +141,41 @@ public class HubTests
     }
 
     [Test]
-    public void A_change_is_pushed_to_the_accounts_group_by_its_type_once_live_and_never_while_catching_up()
+    public async Task A_change_is_pushed_to_the_accounts_group_by_its_type_once_live_and_never_while_catching_up()
     {
         var clients = new RecordingClients();
         var publisher = new SignalRPublishService(new HubContext(clients), NullLogger<SignalRPublishService>.Instance);
 
         publisher.PublishToTenant(Tenant, new AccountChanged { TenantId = Tenant, Event = "ApiKeyGeneratedV1" }, liveProcessingStarted: false);
         publisher.PublishToTenant(Tenant.ToUpperInvariant(), new AccountChanged { TenantId = Tenant, Event = "ApiKeyGeneratedV1" }, liveProcessingStarted: true);
+        for (var i = 0; i < 50 && clients.Sent.Count == 0; i++) await Task.Delay(20);
 
         Assert.That(clients.Sent, Is.EqualTo(new[] { (Tenant, nameof(AccountChanged)) }), "one push, to the lowercase group, named by the message's type");
     }
 
+    [Test]
+    public async Task A_push_that_fails_after_the_call_is_logged_as_failed_and_never_as_pushed()
+    {
+        var log = new Fakes.RecordingLogger();
+        var clients = new RecordingClients { Fails = true };
+        var publisher = new SignalRPublishService(new HubContext(clients), new Logger(log));
+
+        publisher.PublishToTenant(Tenant, new AccountChanged { TenantId = Tenant }, liveProcessingStarted: true);
+        for (var i = 0; i < 50 && log.Errors.Count == 0; i++) await Task.Delay(20);
+
+        Assert.That(log.Errors, Has.Count.EqualTo(1).And.All.Contains("Failed to push"));
+        Assert.That(log.ToString(), Does.Not.Contain("Pushed"));
+    }
+
     // ── fakes ──
+
+    private sealed class Logger(Fakes.RecordingLogger inner) : ILogger<SignalRPublishService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            inner.Log(logLevel, eventId, state, exception, formatter);
+    }
 
     /// <summary>Who owns which organisation, as its Account document would say.</summary>
     private sealed class Owners : HashSet<(string Person, string Organisation)>, IOrganisationOwners
@@ -192,6 +216,7 @@ public class HubTests
     private sealed class RecordingClients : IHubClients
     {
         public List<(string Group, string Method)> Sent { get; } = [];
+        public bool Fails { get; init; }
         public IClientProxy Group(string groupName) => new Proxy(this, groupName);
         public IClientProxy All => throw new NotSupportedException();
         public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => throw new NotSupportedException();
@@ -204,10 +229,11 @@ public class HubTests
 
         private sealed class Proxy(RecordingClients owner, string group) : IClientProxy
         {
-            public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+            public async Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
             {
+                await Task.Yield();
+                if (owner.Fails) throw new IOException("the connection went away");
                 owner.Sent.Add((group, method));
-                return Task.CompletedTask;
             }
         }
     }
