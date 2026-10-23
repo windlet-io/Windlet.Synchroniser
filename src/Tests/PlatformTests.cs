@@ -19,6 +19,7 @@ public class PlatformTests
 
     private FakePlatformStore _store = null!;
     private RecordingLogger _log = null!;
+    private FakePublisher _hub = null!;
     private SynchroniserService _sut = null!;
 
     [SetUp]
@@ -26,8 +27,12 @@ public class PlatformTests
     {
         _store = new FakePlatformStore();
         _log = new RecordingLogger();
-        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log);
+        _hub = new FakePublisher();
+        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log);
+        _sut.StartLiveProcessing();
     }
+
+    private IEnumerable<(string TenantId, T Message)> Told<T>() => _hub.Told.Where(t => t.Message is T).Select(t => (t.TenantId, (T)t.Message));
 
     private void Send(object evt, string correlationId, string? tenant = Tenant, DateTime? at = null)
     {
@@ -225,6 +230,77 @@ public class PlatformTests
 
         Send(new AdminKeyRevokedV1 { RevokedAt = T0.AddMinutes(5) }, admin, tenant: null);
         Assert.That((Doc(admin, SynchroniserService.PlatformTenantId).KeyHash, Doc(admin, SynchroniserService.PlatformTenantId).Email), Is.EqualTo(((string?)null, (string?)"owner@windlet.io")));
+    }
+
+    // ── what the account's pages are told (the hub) ──
+
+    [Test]
+    public void Every_change_to_an_account_tells_its_group_once_and_a_gap_tells_nothing()
+    {
+        Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant);   // never onboarded: a gap
+        Assert.That(_hub.Told, Is.Empty);
+
+        Onboard();
+        Send(new BillingIdentitySetV1 { LegalName = "Jo Ltd", Country = "IE", BillingEmail = "b@x.com", SetAt = T0.AddMinutes(1) }, Tenant, at: T0.AddMinutes(1));
+        Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, at: T0.AddMinutes(2));
+        Send(new AccountClosedV1 { ClosedAt = T0.AddDays(1) }, Tenant, at: T0.AddDays(1));
+
+        Assert.That(Told<AccountChanged>().Select(t => (t.TenantId, t.Message.Event)), Is.EqualTo(new[]
+        {
+            (Tenant, nameof(IndividualOnboardedV1)), (Tenant, nameof(BillingIdentitySetV1)), (Tenant, nameof(ApiKeyGeneratedV1)), (Tenant, nameof(AccountClosedV1))
+        }));
+        Assert.That(_hub.Told.All(t => t.Live), Is.True);
+    }
+
+    [Test]
+    public void An_organisation_tells_its_own_group_and_its_owners()
+    {
+        Send(new OrganisationOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0, LegalName = "Acme Ltd", Country = "GB", BillingEmail = "b@acme.com" }, Organisation, Organisation);
+        Assert.That(Told<AccountChanged>().Select(t => (t.TenantId, t.Message.TenantId)), Is.EquivalentTo(new[] { (Organisation, Organisation), (Tenant, Organisation) }));
+    }
+
+    [Test]
+    public void A_registration_tells_the_account_that_decided_and_never_names_the_registration()
+    {
+        const string deviceCode = "k3y-th4t-r3d33ms-4-k3y";
+        Send(new RegistrationRequestedV1 { AgentLabel = "agent", UserCode = "7HGDC6W7", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, deviceCode, tenant: null);
+        Assert.That(_hub.Told, Is.Empty, "a request belongs to nobody yet");
+        Send(new RegistrationApprovedV1 { TenantId = Tenant, ApprovedAt = T0.AddMinutes(1) }, deviceCode, Tenant);
+        Send(new RegistrationClaimedV1 { TenantId = Tenant, ClaimedAt = T0.AddMinutes(2) }, deviceCode, Tenant);
+
+        Assert.That(Told<RegistrationChanged>().Select(t => (t.TenantId, t.Message.Status)), Is.EqualTo(new[] { (Tenant, "approved"), (Tenant, "claimed") }));
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(_hub.Told.Select(t => t.Message).ToList<object>()), Does.Not.Contain(deviceCode).And.Not.Contain("7HGDC6W7"));
+    }
+
+    [Test]
+    public void A_message_on_the_thread_is_made_searchable_and_then_told_with_its_author_never_its_words()
+    {
+        Onboard();
+        Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "my job never started" }, Tenant, at: T0.AddMinutes(1));
+        Send(new SupportReplyPostedV1 { ReplyId = "r-1", Message = "looking now" }, Tenant, at: T0.AddMinutes(2));
+        Send(new SupportReplyPostedV1 { ReplyId = "f-1", Message = "over the person's" }, Tenant, at: T0.AddMinutes(3));   // refused: nothing told
+
+        Assert.That(Told<SupportMessageChanged>().Select(t => (t.TenantId, t.Message.MessageId, t.Message.Author)), Is.EqualTo(new[] { (Tenant, "f-1", "user"), (Tenant, "r-1", "support") }));
+        Assert.That(_store.MadeSearchable, Is.EqualTo(new[] { Tenant, Tenant }), "the thread is a search: searchable before the page re-reads it");
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(_hub.Told.Select(t => t.Message).ToList<object>()), Does.Not.Contain("my job never started"));
+    }
+
+    [Test]
+    public void An_administrators_agent_and_key_tell_no_account()
+    {
+        Send(new AdminRegistrationRequestedV1 { AgentLabel = "a", UserCode = "CDFGHJKM", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, "admin-code", tenant: null);
+        Send(new AdminRegistrationApprovedV1 { AdminId = "admin-1", ApprovedAt = T0 }, "admin-code", tenant: null);
+        Send(new AdminKeyIssuedV1 { Hash = new string('c', 64), IssuedAt = T0 }, "admin-1", tenant: null);
+        Assert.That(_hub.Told, Is.Empty);
+    }
+
+    /// <summary>A message is ids, a status, an event name and when: the types themselves carry nothing else, so no fold can put a secret on the hub.</summary>
+    [Test]
+    public void The_messages_carry_ids_a_status_the_event_and_when_and_nothing_else()
+    {
+        var properties = typeof(ChangeMessage).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ChangeMessage)))
+            .SelectMany(t => t.GetProperties().Select(p => p.Name)).Distinct().OrderBy(n => n);
+        Assert.That(properties, Is.EqualTo(new[] { "Applies", "Author", "Event", "MessageId", "Status", "TenantId" }));
     }
 
     // ── the streams read ──

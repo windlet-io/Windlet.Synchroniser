@@ -1,0 +1,37 @@
+namespace Windlet.Synchroniser.Core;
+
+/// <summary>Tells an account's open pages that something they show changed, right after the projection landed. Nothing is told while catching up.</summary>
+public interface IPublishService
+{
+    void PublishToTenant(string tenantId, object msg, bool liveProcessingStarted);
+}
+
+// ── What the Windlet UI is told, on the account's SignalR group (/synchub), right after a projection landed ──
+// The class name is the SignalR method (SignalR camelCases the properties on the wire: tenantId, event, applies). Every message
+// is ids + the event name + when: never the event's data, the page re-reads the API under the API's rules. Never a
+// registration's id (a device code), a user code, a key's hash, an email or a message's words.
+
+public abstract class ChangeMessage
+{
+    public string TenantId { get; set; } = string.Empty;
+    public string Event { get; set; } = string.Empty;
+    public DateTime Applies { get; set; }
+}
+
+/// <summary>The account changed: onboarded, its billing identity set, a key issued, closed. The page re-reads get-account.</summary>
+public class AccountChanged : ChangeMessage
+{
+}
+
+/// <summary>An agent's registration on this account moved (approved, denied, claimed). Carries no registration id: its id is its device code.</summary>
+public class RegistrationChanged : ChangeMessage
+{
+    public string Status { get; set; } = string.Empty;
+}
+
+/// <summary>A message landed on the account's support thread: theirs ("user") or ours ("support"). Ids and the author only: the words stay behind the API.</summary>
+public class SupportMessageChanged : ChangeMessage
+{
+    public string MessageId { get; set; } = string.Empty;
+    public string Author { get; set; } = string.Empty;
+}

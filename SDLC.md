@@ -21,8 +21,11 @@
 
 ## 2. Design rules every change is held to
 
-- This service is the only writer of Windlet's read model and does nothing else: it sends no command and serves nothing
-  but its health. A component appends events; the API reads the documents.
+- This service is the only writer of Windlet's read model: it sends no command. A component appends events; the API reads
+  the documents.
+- Every state change is told: a fold that changed a document tells the owning account's group on the hub (`/synchub`) once
+  the document has landed, ids and a status only, never data and never a secret. The hub opens an account's group only to a
+  Hanko session that may see that account.
 - ONE document class (`PlatformDoc`), flat, in ONE index every account shares; an entity is a `DocType` value and the
   fields it needs, never a second class or a second index without the reason written in the README. Every document lives
   in a partition (the account, or `platform-001` for what belongs to nobody yet) and is stored under `{partition}:{id}`.
@@ -76,4 +79,4 @@
 - No force-pushes, no skipped hooks, no push with an unfixed review finding or a red gate.
 - No feature branches, no pull requests on this repository.
 - No open work kept as a document, no `TODO` in the code: an issue on the board.
-- No index per account, no nested document, no command sent, no push to a client from here.
+- No index per account, no nested document, no command sent, no message on the hub that carries data or a secret.

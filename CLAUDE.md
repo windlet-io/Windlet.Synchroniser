@@ -20,13 +20,19 @@ projects and how to run it is [`README.md`](README.md). In short:
 - Adding a projection step: (1) the event's POCO in `Contracts/Events/<Category>.cs`, in the component's shape, only what
   a projection reads; (2) a handler in `SynchroniserService.CreateHandlers()`: `EventContext.From(metadata)` → `ToEvent<T>()`
   → load the document to fold onto (`Load` checks its `DocType`) or make it → set flat fields → `Indexer.Index(doc,
-  partition)`; (3) a test in `Tests/PlatformTests.cs` through `Send(evt, correlationId, tenant)`, and in
+  partition)` → tell the account's group; (3) a test in `Tests/PlatformTests.cs` through `Send(evt, correlationId, tenant)`, and in
   `Tests/CatchUpFoldTests.cs` when the fold reads what an earlier event wrote; (4) the README's doctype table and, when the
   API reads a new field, its "What Windlet.Api's data reader queries".
 - The account is the partition: `tenant-id`, else the stream's `$correlationId` (both name the account on every event of
   an account's stream, a claimed key's included). What belongs to nobody yet is in `platform-001`. A fact for a document
   never declared is logged and skipped; an event a query needs that no component raises is named in the README, never
   invented.
+- THE RULE, every state change is told: a fold that changed a document ends with
+  `_publisherService.PublishToTenant(account, message, LiveProcessingStarted)` to the owning account's group (a message type in
+  `Core/IPublishService.cs`; the type's name is the SignalR method the page listens for). Ids, a status, the event's name and
+  when, nothing else (`PlatformTests` pins the message types' properties); where the page reads by a search, the partition is
+  made searchable first (`Indexer.WaitForIndex`, live only). A refusal or a gap tells nothing. The hub (`Hubs/WindletHub.cs`)
+  joins a connection only to its own account's group or an organisation it owns; never widen it without a test.
 - Every read a fold depends on goes through the store (`TryGet`, `Find`), the write buffer first: never `MyElasticClient`
   around it. `CatchUpFrom` is 0 everywhere: every start replays the whole history.
 - No secret anywhere: a key is its hash, a registration id (a device code) never reaches a log line, the settings come from

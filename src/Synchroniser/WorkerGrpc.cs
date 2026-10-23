@@ -12,13 +12,15 @@ public class WorkerGrpc : WorkerBase
 {
     private readonly X509Certificate2? _certificate;
     private readonly ElasticsearchClient _elasticClient;
+    private readonly IPublishService _publishService;
 
-    public WorkerGrpc(Settings settings, ICertManager certManager, ILogger<WorkerGrpc> logger) : base(settings, logger)
+    public WorkerGrpc(Settings settings, ICertManager certManager, IPublishService publishService, ILogger<WorkerGrpc> logger) : base(settings, logger)
     {
         if (!certManager.TryGetCertificate(settings, out var certificate))
             Logger.LogInformation("No client certificate for the event store connection (plain link).");
         _certificate = certificate;
         _elasticClient = CreateElasticClient(settings);
+        _publishService = publishService;
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -32,7 +34,7 @@ public class WorkerGrpc : WorkerBase
     protected override ISyncService BuildPlatformSyncService(Settings s)
     {
         var documentRepo = new Platform.PlatformDocumentRepo(_elasticClient, s.PlatformElasticSearchIndex, s.IntervalForIndexingDocs, Logger);
-        return new Platform.SynchroniserService(documentRepo, Params(documentRepo, s.PlatformPositionStreamName, "Platform", typeof(Platform.SynchroniserService).Namespace!), Logger);
+        return new Platform.SynchroniserService(documentRepo, _publishService, Params(documentRepo, s.PlatformPositionStreamName, "Platform", typeof(Platform.SynchroniserService).Namespace!), Logger);
     }
 
     /// <summary>The subscription client (the position repository shares it), the repo registered as the indexer so the base flips it to synchronous writes once live.</summary>

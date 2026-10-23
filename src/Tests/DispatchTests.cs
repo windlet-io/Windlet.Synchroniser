@@ -28,7 +28,7 @@ public class DispatchTests
         _es = new FakeElasticsearch();
         _log = new RecordingLogger();
         _repo = new PlatformDocumentRepo(_es.Client, "windlet-platform", 0, _log);
-        _sut = new SynchroniserService(_repo, Events.Params(_repo, "Windlet.Synchroniser.Platform"), _log) { RetryDelays = [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero] };
+        _sut = new SynchroniserService(_repo, new FakePublisher(), Events.Params(_repo, "Windlet.Synchroniser.Platform"), _log) { RetryDelays = [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero] };
         _sut.StartLiveProcessing();
     }
 
@@ -127,7 +127,7 @@ public class DispatchTests
     {
         const string lane = "e2e1a2b3-0000-4000-8000-000000000001";
         using var catchingUp = new PlatformDocumentRepo(_es.Client, "windlet-platform", 0, _log);
-        var replay = new SynchroniserService(catchingUp, Events.Params(catchingUp, "Windlet.Synchroniser.Platform"), _log);
+        var replay = new SynchroniserService(catchingUp, new FakePublisher(), Events.Params(catchingUp, "Windlet.Synchroniser.Platform"), _log);
         var (data, metadata) = Recorded(new IndividualOnboardedV1 { Email = "lane@example.com", OnboardedAt = T0 }, lane, lane, T0);
 
         Assert.That(await replay.FoldAsync(nameof(IndividualOnboardedV1), DateTime.UtcNow.AddDays(-7), data, metadata), Is.False);

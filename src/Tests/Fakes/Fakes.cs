@@ -45,6 +45,13 @@ public class FakePlatformStore : InMemoryStore<PlatformDoc>, IPlatformDataReader
     public IEnumerable<PlatformDoc> OfType(string docType) => Docs.Values.Where(d => d.DocType == docType);
 }
 
+/// <summary>What the projection told which account's group, and whether it was live (the real publisher drops what is not).</summary>
+public class FakePublisher : IPublishService
+{
+    public List<(string TenantId, object Message, bool Live)> Told { get; } = [];
+    public void PublishToTenant(string tenantId, object msg, bool liveProcessingStarted) => Told.Add((tenantId, msg, liveProcessingStarted));
+}
+
 /// <summary>Builds the (data, metadata) pair a projection receives, the way Evento writes them: PascalCase data, `$correlationId` / `$applies` / `tenant-id` metadata.</summary>
 public static class Events
 {

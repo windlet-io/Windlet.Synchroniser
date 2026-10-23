@@ -5,19 +5,47 @@ The **projector** of Windlet, the platform of Amarcode-Studios that sells GPU wo
 [Windlet.Api](../Windlet.Api); the components (today [Windlet.Accounting](../Windlet.Accounting)) append events to
 KurrentDB and nothing else; this service subscribes to `$all` filtered on the stream prefix `Windlet`, folds the events into
 ONE flat Elasticsearch document class in ONE index every account shares, and Windlet.Api's data reader answers the UI's and
-the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command
-or tells anybody anything: the live channel is the API's BEST event stream.
+the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command.
+Right after a projection lands it tells the account's open pages what changed over a SignalR hub (`/synchub`, one group per
+account), so a page re-reads.
 
-It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its SignalR hub,
-its presence leases and its RabbitMQ change stream: the subscription, the store with its write buffer and flush-gated
-checkpoint, the doctype mechanism, the health endpoint and the tests of each are kept.
+It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its presence
+leases, its agents' keys on the hub and its RabbitMQ change stream: the subscription, the store with its write buffer and
+flush-gated checkpoint, the doctype mechanism, the hub for the pages, the health endpoint and the tests of each are kept.
 
 ```text
 KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServiceBase<PlatformDoc>) ──▶ windlet-platform
                                    │  position stream windlet-platform-position                 one index, every account:
                                    │                                                           _id {partition}:{id}, partition, docType
-                                   └─ the API's data reader reads by id and by search, held to a partition
+                                   ├─ the API's data reader reads by id and by search, held to a partition
+                                   └─▶ IPublishService.PublishToTenant ──▶ WindletHub /synchub group {account} ──▶ Windlet.Ui
+                                       AccountChanged · RegistrationChanged · SupportMessageChanged   (ids + status + event name, never data)
 ```
+
+## The hub: what the UI is told
+
+The page connects to `/synchub` (SignalR) with the person's Hanko session: the `hanko` cookie when the site and the hub share
+a host, else a Bearer header or `access_token` on the query (SignalR's `accessTokenFactory`). It calls
+`JoinTenantGroup(accountId)` and listens for the messages by name; `LeaveTenantGroup(accountId)` leaves.
+
+- A connection joins only the group of an account its person may see: their own (the session's subject is the account id),
+  or an organisation whose `Account` document names them its owner and is not closed. Any other id joins nothing.
+- A message is told only once its document has landed, and only live: a catch-up after a restart tells nothing. Where the
+  page reads by a search (the support thread), the partition is refreshed first, so the re-read sees it.
+- A message carries the account (`tenantId`), the event's name (`event`), when it applied (`applies`) and at most an id and a
+  status: never the event's data, a registration's id (its device code), a user code, a key's hash, an email or a message's
+  words. The page re-reads through the API, under the API's rules.
+
+| Message | Told to | When |
+|---|---|---|
+| `AccountChanged` | the account; for a new organisation also its owner (with the organisation's id) | onboarded, billing identity set, key issued, closed |
+| `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
+| `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
+
+Orders, workloads and nodes will tell their own messages when their events exist. Settings: `AllowedOrigins` (the site's
+pages: `https://windlet.io`, `https://www.windlet.io`; the dev server on the testbed), `HankoIssuer`, `HankoAudience`
+(comma-separated, any one accepted) and `HankoJwksEndpoint`, from the environment; no Hanko issuer = no session is accepted
+and nobody joins anything.
 
 ## One index, and why
 
@@ -106,7 +134,7 @@ as the client maps them; a string is matched exactly on its `.keyword` sub-field
 cd src
 dotnet build Windlet.Synchroniser.slnx
 dotnet test Windlet.Synchroniser.slnx
-cd Synchroniser && dotnet run     # http://localhost:5185/health (ASPNETCORE_URLS overrides)
+cd Synchroniser && dotnet run     # http://localhost:5185/synchub, GET /health (ASPNETCORE_URLS overrides)
 ```
 
 `appsettings.json` + `appsettings.dev.json` (environment `dev`, which the launch profile sets): a local KurrentDB on `:2113`

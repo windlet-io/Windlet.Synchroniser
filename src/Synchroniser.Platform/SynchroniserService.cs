@@ -16,7 +16,8 @@ namespace Windlet.Synchroniser.Platform;
 /// <see cref="PlatformDoc"/>, one index every account shares, every event of every Windlet stream folded into the document it
 /// names (an Account, a Registration, a support message, an administrator), told apart by <c>DocType</c>. Facts a handler
 /// needs must be ON THE EVENT; the only lookups are into this same read model (the document to fold onto). It sends no
-/// command and tells nobody: the API reads what lands here.
+/// command. THE RULE: a fold that changed a document tells the owning account's SignalR group what changed (ids, a status, the
+/// event's name; never data, never a secret), once the document has landed; the base tells nothing while catching up.
 /// </summary>
 public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
 {
@@ -24,10 +25,12 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     public const string PlatformTenantId = "platform-001";
 
     private readonly IPlatformDataReader _dataReader;
+    private readonly IPublishService _publisherService;
 
-    public SynchroniserService(IPlatformDataReader dataReader, SyncroniserParams<PlatformDoc> p, ILogger logger) : base(p, logger)
+    public SynchroniserService(IPlatformDataReader dataReader, IPublishService publisherService, SyncroniserParams<PlatformDoc> p, ILogger logger) : base(p, logger)
     {
         _dataReader = dataReader;
+        _publisherService = publisherService;
     }
 
     protected override Dictionary<string, Action<JsonElement, JsonElement>> CreateHandlers() => new()
@@ -102,6 +105,7 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             Id = account, DocType = DocTypes.Account, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at,
             Kind = "individual", Email = Text(e.Email), CreatedAt = at, KeyLabel = string.Empty
         }, account);
+        TellAccount(account, nameof(IndividualOnboardedV1), at);
     }
 
     /// <summary>An organisation is an account of its own (its partition is its id, the tenant-id its mapper stamps), with its owner and its billing identity from the start.</summary>
@@ -118,6 +122,10 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         };
         SetBilling(doc, e.LegalName, e.RegistrationNumber, e.AddressLines, e.Country, e.BillingEmail);
         Indexer.Index(doc, account);
+        TellAccount(account, nameof(OrganisationOnboardedV1), at);
+        // The owner's own pages hear it too: the organisation they created is there to open.
+        if (doc.OwnerId is { Length: > 0 } owner && owner != account)
+            _publisherService.PublishToTenant(owner, new AccountChanged { TenantId = account, Event = nameof(OrganisationOnboardedV1), Applies = at }, LiveProcessingStarted);
     }
 
     private static void SetBilling(PlatformDoc doc, string legalName, string? registrationNumber, List<string>? addressLines, string country, string billingEmail)
@@ -139,7 +147,12 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         apply(doc, e, ctx);
         doc.Applies = appliesOf(e, ctx);
         Indexer.Index(doc, account);
+        TellAccount(account, typeof(TEvent).Name, doc.Applies);
     }
+
+    /// <summary>The account's pages re-read get-account: a GET by id, real-time once the write landed.</summary>
+    private void TellAccount(string account, string eventName, DateTime applies) =>
+        _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);
 
     /// <summary>
     /// The account IS the partition: `tenant-id`, which every event on an account's stream carries (Accounting's mappers stamp
@@ -173,6 +186,12 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             return;
         }
         Indexer.Index(doc, account);
+        // The thread is read by a search, which lags a write by a refresh: make it searchable before the page is told to re-read.
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _publisherService.PublishToTenant(account, new SupportMessageChanged
+        {
+            TenantId = account, MessageId = messageId, Author = docType == DocTypes.Feedback ? "user" : "support", Event = eventName, Applies = ctx.Applies
+        }, LiveProcessingStarted);
     }
 
     // ── Registration (Registering, platform partition, id = the registration id: a device code, never logged) ──
@@ -208,6 +227,9 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         apply(doc, e);
         doc.Applies = appliesOf(e);
         Indexer.Index(doc, PlatformTenantId);
+        // The account that decided hears it, without the registration's id (its device code); an administrator's has no account.
+        if (docType == DocTypes.Registration && doc.TenantId is { Length: > 0 } account)
+            _publisherService.PublishToTenant(account, new RegistrationChanged { TenantId = account, Status = doc.Status ?? string.Empty, Event = typeof(TEvent).Name, Applies = doc.Applies }, LiveProcessingStarted);
     }
 
     /// <summary>The administrator's document is born with their first key and kept after: one key, the newest hash.</summary>
