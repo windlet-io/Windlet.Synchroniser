@@ -1,0 +1,34 @@
+# CLAUDE.md
+
+How this repository is built and shipped is [`SDLC.md`](SDLC.md), the one place the lifecycle is written down; read it
+before changing anything, and keep it the current rule when a change moves the process. What the projector is, what it
+projects and how to run it is [`README.md`](README.md). In short:
+
+- Every change is made on `main`, one commit per piece of work, the subject one plain sentence saying what changed and
+  why, with no type prefix. Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No branch, no
+  pull request. Open work is an issue on the Behavioralstate board (behavioralstate/spec, epic #55), never a plan file or
+  a `TODO`.
+- Two gates before every push, both mandatory and in this order: the local gate, `scripts/gate.ps1` (or
+  `scripts/gate.sh`), builds and tests in Release and must end in `GATE GREEN`; then the review, `/workspace-review`
+  with this repository as its argument, every finding fixed on `main` with a test or set aside with its reason. The
+  local gate runs again on the head that is pushed. Nothing is pushed until both are done; the first push of this
+  repository is on the owner's word.
+- The read model is ONE flat class, `Synchroniser.Platform/Model/PlatformDoc`, in ONE index every account shares
+  (`Partitioning.SharedIndex`): never a nested object or a list of objects (sub-data is one `*Json` string field), never a
+  second document class, never an index per account. A new entity is a `DocTypes` value and its fields. The store stamps
+  `Partition` and stores a document under `{partition}:{id}`; a fold never sets either.
+- Adding a projection step: (1) the event's POCO in `Contracts/Events/<Category>.cs`, in the component's shape, only what
+  a projection reads; (2) a handler in `SynchroniserService.CreateHandlers()`: `EventContext.From(metadata)` → `ToEvent<T>()`
+  → load the document to fold onto (`Load` checks its `DocType`) or make it → set flat fields → `Indexer.Index(doc,
+  partition)`; (3) a test in `Tests/PlatformTests.cs` through `Send(evt, correlationId, tenant)`, and in
+  `Tests/CatchUpFoldTests.cs` when the fold reads what an earlier event wrote; (4) the README's doctype table and, when the
+  API reads a new field, its "What Windlet.Api's data reader queries".
+- The account is the partition: `tenant-id`, else the stream's `$correlationId` (a claimed key lands on the account's
+  stream under the registration's correlation). What belongs to nobody yet is in `platform-001`. A fact for a document
+  never declared is logged and skipped; an event a query needs that no component raises is named in the README, never
+  invented.
+- Every read a fold depends on goes through the store (`TryGet`, `Find`), the write buffer first: never `MyElasticClient`
+  around it. `CatchUpFrom` is 0 everywhere: every start replays the whole history.
+- No secret anywhere: a key is its hash, a registration id (a device code) never reaches a log line, the settings come from
+  the environment, and `appsettings.dev.json` holds only the testbed's local defaults. No release and no version bump
+  unasked.
