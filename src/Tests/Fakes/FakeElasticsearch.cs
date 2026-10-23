@@ -7,12 +7,12 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
-namespace Tests.Fakes;
+namespace Windlet.Synchroniser.Tests.Fakes;
 
 /// <summary>
 /// A small Elasticsearch over real HTTP, so the REAL <c>DocumentRepo</c> — its write buffer, its flush, its reads —
 /// is what a test exercises, through the real client. It speaks the handful of endpoints the repos use (get, index,
-/// delete, bulk, search with ids / term / bool, index exists / create / refresh) and can be told to fail: the whole
+/// delete, bulk, search and delete by query with ids / term / bool, index exists / create / refresh) and can be told to fail: the whole
 /// cluster down, the bulk endpoint answering a status, one document answering a status inside a bulk.
 /// </summary>
 public sealed class FakeElasticsearch : IDisposable
@@ -129,6 +129,8 @@ public sealed class FakeElasticsearch : IDisposable
             return (200, Json(new { _shards = Shards }));
         if (parts.Length == 2 && parts[1] == "_search")
             return Search(parts[0], body);
+        if (parts.Length == 2 && parts[1] == "_delete_by_query")
+            return DeleteByQuery(parts[0], body);
 
         if (parts.Length == 3 && parts[1] == "_doc")
         {
@@ -240,6 +242,16 @@ public sealed class FakeElasticsearch : IDisposable
             _shards = new { total = 1, successful = 1, skipped = 0, failed = 0 },
             hits = new { total = new { value = hits.Count, relation = "eq" }, max_score = 1.0, hits = hits.Take(size) }
         }));
+    }
+
+    private (int, string) DeleteByQuery(string index, string body)
+    {
+        var query = JsonNode.Parse(body)!["query"] ?? throw new NotSupportedException("a delete by query with no query");
+        if (!_indices.TryGetValue(index, out var docs))
+            return Error(404, "index_not_found_exception", $"no such index [{index}]");
+        var gone = docs.Where(d => Satisfies(query, d.Key, JsonNode.Parse(d.Value)!.AsObject())).Select(d => d.Key).ToList();
+        foreach (var id in gone) docs.Remove(id);
+        return (200, Json(new { took = 1, timed_out = false, total = gone.Count, deleted = gone.Count, batches = 1, version_conflicts = 0, noops = 0, failures = Array.Empty<object>() }));
     }
 
     private static bool Matches(string pattern, string index) =>

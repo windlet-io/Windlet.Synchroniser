@@ -1,10 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
-using Contracts;
-using Core;
-using Synchroniser.Platform;
-using Synchroniser.Platform.Model;
+using Windlet.Synchroniser.Contracts;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform;
+using Windlet.Synchroniser.Platform.Model;
 
-namespace Tests.Fakes;
+namespace Windlet.Synchroniser.Tests.Fakes;
 
 /// <summary>An in-memory index + reader keyed by (tenant, id): what the projection writes is what the next event reads.</summary>
 public class InMemoryStore<T> : IMultiTenantIndexer<T>, IMultiTenantDataReader<T> where T : class, IDocument
@@ -39,31 +39,10 @@ public class InMemoryStore<T> : IMultiTenantIndexer<T>, IMultiTenantDataReader<T
     }
 }
 
-/// <summary>The platform index in memory: one store, every DocType — exactly what the projection sees.</summary>
+/// <summary>The platform index in memory: one store, every DocType, keyed by partition and id — exactly what the projection sees.</summary>
 public class FakePlatformStore : InMemoryStore<PlatformDoc>, IPlatformDataReader
 {
-    public IReadOnlyList<PlatformDoc> GetAssetsByProject(string projectId, string tenantId) =>
-        Docs.Where(kv => kv.Key.StartsWith(tenantId.ToLowerInvariant() + "|") && kv.Value.DocType == DocTypes.Asset && kv.Value.ProjectId == projectId).Select(kv => kv.Value).ToList();
-    public IReadOnlyList<PlatformDoc> GetByTenant(string docType, string tenantId, int size = 5000) =>
-        Docs.Where(kv => kv.Key.StartsWith(tenantId.ToLowerInvariant() + "|") && kv.Value.DocType == docType).Select(kv => kv.Value).Take(size).ToList();
     public IEnumerable<PlatformDoc> OfType(string docType) => Docs.Values.Where(d => d.DocType == docType);
-    public IReadOnlyList<string> FindAccountsByEmail(string email) =>
-        Docs.Values.Where(d => d.DocType == DocTypes.UserProfile && d.ClosedAt is null && string.Equals(d.Email, email, StringComparison.OrdinalIgnoreCase) && d.TenantId is not null)
-            .Select(d => d.TenantId!).Distinct().ToList();
-}
-
-public class FakePublisher : IPublishService
-{
-    public bool IsConnected => true;
-    public event Action<bool>? ConnectionStatusChanged;
-    public List<(string TenantId, object Message)> TenantMessages { get; } = [];
-    public List<object> All { get; } = [];
-    public void PublishToTenant(string tenantId, object msg, bool liveProcessingStarted) => TenantMessages.Add((tenantId, msg));
-    public void PublishToAll(object msg, bool liveProcessingStarted) => All.Add(msg);
-    public List<(string Person, string Group)> RemovedFromGroups { get; } = [];
-    public List<string> AgentConnectionsEnded { get; } = [];
-    public void RemoveFromGroup(string personId, string group, bool liveProcessingStarted, bool tellPresence = true) => RemovedFromGroups.Add((personId, group));
-    public void EndAgentConnections(string accountId, bool liveProcessingStarted) => AgentConnectionsEnded.Add(accountId);
 }
 
 /// <summary>Builds the (data, metadata) pair a projection receives, the way Evento writes them: PascalCase data, `$correlationId` / `$applies` / `tenant-id` metadata.</summary>

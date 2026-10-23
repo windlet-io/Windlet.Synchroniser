@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using Contracts;
+using Windlet.Synchroniser.Contracts;
 using Microsoft.Extensions.Logging;
 using Elastic.Clients.Elasticsearch;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 /// <summary>
 /// The read model's store: one Elasticsearch index family per projection, written through a per-tenant WRITE BUFFER
@@ -27,6 +27,12 @@ namespace Core;
 /// <item><b>A clean pass is announced</b> (<see cref="FlushSucceeded"/>), which is what lets the checkpoint stay
 ///   behind the durable writes (<see cref="FlushGatedPositionRepository"/>).</item>
 /// </list>
+///
+/// Two ways to lay the partitions out (<see cref="Partitioning"/>): an index per tenant (`{tenant}-{index}`, DotQuant's and
+/// Sudio's), or ONE index every partition shares (Windlet's: an Elasticsearch shared with the siblings has no shard to spare
+/// for an index per account). Shared, every document carries its partition (<see cref="IPartitionedDocument.Partition"/>),
+/// is stored under `{partition}:{id}` so two partitions never meet on an id, and every search is held to its partition.
+/// The buffer, the reads and the flush keep the same contract either way.
 /// </summary>
 public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantDataReader<T>, IFlushSignalling, IDisposable
  where T : class, IDocument
@@ -45,7 +51,11 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     // pass is still sending.
     private readonly object _flushPass = new();
     public string IndexName { get; }
-    private const string DefaultIndexPrefix = "synion";
+    private const string DefaultIndexPrefix = "windlet";
+    private readonly Partitioning _partitioning = Partitioning.IndexPerTenant;
+    private bool Shared => _partitioning == Partitioning.SharedIndex;
+    /// <summary>The field a shared index holds each document's partition in, as Elasticsearch maps it (camelCase, exact).</summary>
+    public const string PartitionField = "partition.keyword";
 
     // Elasticsearch refuses a bulk body over a size limit and a single huge request spikes memory: a flush goes out
     // in batches, so its peak size does not depend on how much a catch-up buffered.
@@ -57,7 +67,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     // per document, and an index deleted from under a running synchroniser is still noticed.
     private readonly ConcurrentDictionary<string, long> _knownIndices = new();
 
-    // ── where a catch-up's time goes (2026-10-18, Sudio.Docs#122): each store call counted and timed until the hand-over to live ──
+    // ── where a catch-up's time goes (kept from Sudio's store): each store call counted and timed until the hand-over to live ──
     // A replay that takes minutes needs a measurement, not a guess: the hand-over logs how many GETs, refreshes, searches,
     // bulk writes and document clones the catch-up made and the milliseconds each kind took, so the lever is known.
     private volatile bool _timing = true;
@@ -86,6 +96,14 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     protected DocumentRepo(ElasticsearchClient elastic, string indexName, bool multiTenant, int interval, ILogger logger) : this(elastic, indexName, interval, logger)
     {
         _multiTenant = multiTenant;
+    }
+
+    /// <summary>A multi-tenant repo laid out as <paramref name="partitioning"/> says. Shared, the document type must carry its partition.</summary>
+    protected DocumentRepo(ElasticsearchClient elastic, string indexName, int interval, ILogger logger, Partitioning partitioning) : this(elastic, indexName, interval, logger)
+    {
+        if (partitioning == Partitioning.SharedIndex && !typeof(IPartitionedDocument).IsAssignableFrom(typeof(T)))
+            throw new ArgumentException($"{typeof(T).Name} must be an {nameof(IPartitionedDocument)} to share an index", nameof(partitioning));
+        _partitioning = partitioning;
     }
 
     // ── the flush timer ──────────────────────────────────────────────────────
@@ -222,6 +240,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             lock (buffer.Lock)
             {
                 EnsureIndex(index);
+                Stamp(doc, tenantId);
                 // Refresh.False (not WaitFor): WaitFor blocks each write until the index's next refresh (~1s),
                 // which on the single ordered subscription serialises live projection to ~1 doc/sec (a 40-period
                 // refresh took ~40s). The read model is consumed cross-process (eventual consistency is fine), and
@@ -230,7 +249,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 // So a per-write refresh wait is pure dead time.
                 var resp = MyElasticClient.Index(doc, d => d
                     .Index(index)
-                    .Id(doc.Id)
+                    .Id(StoredId(doc.Id, tenantId))
                     .Refresh(Elastic.Clients.Elasticsearch.Refresh.False));
                 CheckResponse(resp);
                 // A copy still held from a flush that failed is older than this write, and is now superseded.
@@ -250,7 +269,9 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             var buffer = GetBuffer(tenantId);
             lock (buffer.Lock)
             {
-                var writes = documents.Select(d => new PendingWrite(d.Id, d, ResolveWriteIndex(d, tenantId))).ToList();
+                foreach (var doc in documents)
+                    Stamp(doc, tenantId);
+                var writes = documents.Select(d => new PendingWrite(d.Id, d, ResolveWriteIndex(d, tenantId), StoredId(d.Id, tenantId))).ToList();
                 foreach (var index in writes.Select(w => w.Index).Distinct())
                     EnsureIndex(index);
                 SendLive(buffer, writes);
@@ -267,6 +288,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     {
         var buffer = GetBuffer(tenantId);
         var copy = Clone(doc)!;
+        Stamp(copy, tenantId);
         lock (buffer.Lock)
             buffer.Docs[doc.Id] = copy;
     }
@@ -284,7 +306,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             lock (buffer.Lock)
             {
                 var indexName = GetIndexName(tenantId);
-                var resp = MyElasticClient.Delete<T>(id, d => d.Index(indexName));
+                var resp = MyElasticClient.Delete<T>(StoredId(id, tenantId), d => d.Index(indexName));
                 // Already absent is what a delete wants: a replayed archive must not fail the event.
                 if (!resp.IsValidResponse && resp.ApiCallDetails?.HttpStatusCode != 404)
                     CheckResponse(resp);
@@ -305,7 +327,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             lock (buffer.Lock)
             {
                 var indexName = GetIndexName(tenantId);
-                SendLive(buffer, documents.Select(id => new PendingWrite(id, null, indexName)).ToList());
+                SendLive(buffer, documents.Select(id => new PendingWrite(id, null, indexName, StoredId(id, tenantId))).ToList());
             }
             return;
         }
@@ -339,7 +361,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         {
             if (!CacheOnlyCatchup)
             {
-                var resp = MyElasticClient.Delete<T>(id, d => d.Index(index));
+                var resp = MyElasticClient.Delete<T>(StoredId(id, tenantId), d => d.Index(index));
                 if (!resp.IsValidResponse && resp.ApiCallDetails?.HttpStatusCode != 404)
                     throw new InvalidOperationException($"Could not remove {id} from {index}: {resp.DebugInformation}");
             }
@@ -390,7 +412,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             }
             var indexName = index ?? GetIndexName(tenantId);
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var response = MyElasticClient.Get<T>(id, g => g.Index(indexName));
+            var response = MyElasticClient.Get<T>(StoredId(id, tenantId), g => g.Index(indexName));
             Timed(ref _gets, ref _getTicks, sw.ElapsedTicks);
             doc = response.Found ? response.Source : null;
             return doc is not null;
@@ -419,7 +441,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     /// tenant index's hits for <paramref name="query"/> that the buffer does not hold (the buffer is the newer truth
     /// for every id in it, a pending delete included). The two must say the same thing — one in the query DSL, one
     /// in C# — and keeping them in step is the caller's. A search Elasticsearch did not answer fails the event: half
-    /// an answer would read as "these are all".
+    /// an answer would read as "these are all". In a shared index the search is held to the partition here, never by the caller.
     /// </summary>
     protected IReadOnlyList<T> Find(string? tenantId, Action<QueryDescriptor<T>> query, Func<T, bool> matches, int size, bool refreshIndex = true)
     {
@@ -433,7 +455,11 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             if (CacheOnlyCatchup) return found;
 
             var indexName = GetIndexName(tenantId);
-            var held = buffer.Docs.Keys.ToArray();
+            var held = buffer.Docs.Keys.Select(id => StoredId(id, tenantId)).ToArray();
+            var key = GetKey(tenantId);
+            Action<QueryDescriptor<T>> scoped = Shared
+                ? q => q.Bool(b => b.Filter(f => f.Term(t => t.Field(PartitionField).Value(key))).Must(query))
+                : query;
             // Writes use Refresh.False: make what was just written searchable before searching for it.
             var sw = System.Diagnostics.Stopwatch.StartNew();
             if (refreshIndex)
@@ -446,10 +472,10 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             {
                 s.Indices(indexName).Size(size);
                 if (held.Length == 0)
-                    s.Query(query);
+                    s.Query(scoped);
                 else
                     s.Query(q => q.Bool(b => b
-                        .Must(query)
+                        .Must(scoped)
                         .MustNot(mn => mn.Ids(i => i.Values(new Ids(held))))));
             });
             Timed(ref _searches, ref _searchTicks, sw.ElapsedTicks);
@@ -488,7 +514,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 var indexName = GetIndexName(tenantId);
                 foreach (var id in idSet.Where(id => !buffer.Docs.ContainsKey(id)))
                 {
-                    var response = MyElasticClient.Get<T>(id, g => g.Index(indexName));
+                    var response = MyElasticClient.Get<T>(StoredId(id, tenantId), g => g.Index(indexName));
                     if (response.Found && response.Source != null)
                         found.Add(response.Source);
                 }
@@ -521,7 +547,8 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
 
     // ── flushing ─────────────────────────────────────────────────────────────
 
-    private readonly record struct PendingWrite(string Id, T? Doc, string Index);
+    /// <summary>One write: the document's own id (the buffer's key), the document (null = a delete), its index and the id it is stored under there.</summary>
+    private readonly record struct PendingWrite(string Id, T? Doc, string Index, string StoredId);
 
     /// <summary>
     /// One pass over every tenant's write buffer. True when the pass left nothing held for retry — only then is
@@ -570,7 +597,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             // Every buffered document goes through the SAME resolver the live path uses: a repo that routes per
             // document (Analysing: one regional index per exchange) flushes each to its own index.
             var writes = buffer.Docs
-                .Select(entry => new PendingWrite(entry.Key, entry.Value, entry.Value is null ? tenantIndex : ResolveWriteIndex(entry.Value, key)))
+                .Select(entry => new PendingWrite(entry.Key, entry.Value, entry.Value is null ? tenantIndex : ResolveWriteIndex(entry.Value, key), StoredId(entry.Key, key)))
                 .ToList();
             if (writes.Count == 0) return true;
             foreach (var index in writes.Where(w => w.Doc is not null).Select(w => w.Index).Distinct())
@@ -622,9 +649,9 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                     foreach (var write in batch)
                     {
                         if (write.Doc is null)
-                            b.Delete<T>(d => d.Id(write.Id).Index(write.Index));
+                            b.Delete<T>(d => d.Id(write.StoredId).Index(write.Index));
                         else
-                            b.Index<T>(write.Doc, i => i.Id(write.Id).Index(write.Index));
+                            b.Index<T>(write.Doc, i => i.Id(write.StoredId).Index(write.Index));
                     }
                 });
             }
@@ -665,12 +692,12 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                     // Refused as it is (a mapping it cannot satisfy): retrying can never succeed, and holding it
                     // would hold the checkpoint with it for good. The live path skips such an event the same way.
                     outcome.RefusedIds.Add(write.Id);
-                    Logger.LogError("Elasticsearch refused document {Id} in index {Index} — dropped: {Reason}", write.Id, write.Index, reason);
+                    Logger.LogError("Elasticsearch refused document {Id} in index {Index} — dropped: {Reason}", write.StoredId, write.Index, reason);
                 }
                 else
                 {
                     outcome.Held.Add(write.Id);
-                    Logger.LogError("Bulk operation failed for document {Id} in index {Index}: {Reason}", write.Id, write.Index, reason);
+                    Logger.LogError("Bulk operation failed for document {Id} in index {Index}: {Reason}", write.StoredId, write.Index, reason);
                 }
             }
         }
@@ -711,11 +738,23 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     protected string GetIndexName(string? tenantId)
     {
         var indexName = IndexName;
+        if (Shared)
+            return indexName;
         if (_multiTenant)
             indexName = string.IsNullOrWhiteSpace(tenantId) ? $"default-{IndexName}" : $"{tenantId.ToLower()}-{IndexName}";
         else if (!IndexName.StartsWith(DefaultIndexPrefix))
             indexName = $"{DefaultIndexPrefix}-{IndexName}";
         return indexName;
+    }
+
+    /// <summary>The id a document is stored under: its own in an index of its partition's, `{partition}:{id}` in a shared one.</summary>
+    protected string StoredId(string id, string? tenantId) => Shared ? $"{GetKey(tenantId)}:{id}" : id;
+
+    // A shared index's document says which partition it is: a reader filters on it. Set on the instance about to be written.
+    private void Stamp(T doc, string? tenantId)
+    {
+        if (Shared && doc is IPartitionedDocument partitioned)
+            partitioned.Partition = GetKey(tenantId);
     }
 
     private static void CheckResponse(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse response)
@@ -740,12 +779,33 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         MyElasticClient.Indices.Refresh(indexName);
     }
 
+    /// <summary>Forgets a tenant: its own index, or, in a shared index, every document of its partition (the index stays for the others).</summary>
     public void DeleteIndex(string tenantId)
     {
         var indexName = GetIndexName(tenantId);
         _buffers.TryRemove(GetKey(tenantId), out _);
+        if (Shared)
+        {
+            var key = GetKey(tenantId);
+            var response = MyElasticClient.DeleteByQuery<T>(indexName, d => d
+                .Refresh(true)
+                .Query(q => q.Term(t => t.Field(PartitionField).Value(key))));
+            if (!response.IsValidResponse)
+                throw new InvalidOperationException($"Could not forget partition {key} in {indexName}: {response.DebugInformation}");
+            Logger.LogInformation("Deleted {Count} document(s) of partition {Partition} from {Index}", response.Deleted, key, indexName);
+            return;
+        }
         MyElasticClient.Indices.Delete(indexName);
         _knownIndices.TryRemove(indexName, out _);
         Logger.LogInformation($"Deleted index {indexName}");
     }
+}
+
+/// <summary>How a multi-tenant repo lays its partitions out in Elasticsearch.</summary>
+public enum Partitioning
+{
+    /// <summary>One index per tenant, `{tenant}-{index}`.</summary>
+    IndexPerTenant,
+    /// <summary>One index every tenant shares; each document carries its partition and is stored under `{partition}:{id}`.</summary>
+    SharedIndex
 }

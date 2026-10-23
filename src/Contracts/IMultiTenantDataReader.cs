@@ -1,6 +1,6 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 
-namespace Contracts;
+namespace Windlet.Synchroniser.Contracts;
 
 public interface IMultiTenantDataReader<T> where T : class
 {

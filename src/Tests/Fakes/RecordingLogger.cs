@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 
-namespace Tests.Fakes;
+namespace Windlet.Synchroniser.Tests.Fakes;
 
 /// <summary>Keeps what was logged, so a test can say what a repo reported — and show it when an assertion fails.</summary>
 public sealed class RecordingLogger : ILogger

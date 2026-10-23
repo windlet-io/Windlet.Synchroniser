@@ -1,8 +1,8 @@
-using Contracts;
+using Windlet.Synchroniser.Contracts;
 
-namespace Synchroniser;
+namespace Windlet.Synchroniser;
 
-/// <summary>Starts the platform projection (one service, one index per tenant, every entity by DocType) when its position stream is configured.</summary>
+/// <summary>Starts the platform projection (one service, one index every account shares, every entity by DocType) when its position stream is configured.</summary>
 public abstract class WorkerBase : BackgroundService
 {
     protected Settings Settings { get; }

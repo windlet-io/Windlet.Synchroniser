@@ -1,15 +1,15 @@
 using System.Text.Json;
 
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 /// <summary>
-/// THE LANES' THROWAWAY ACCOUNTS (2026-10-21, the owner: "you can't create throwaway test accounts you can't clean up fully"). A lane makes
-/// an account, uses it and closes it; its streams are then deleted (.testbed/kurrent-test-accounts.py). Until they are, a catch-up would
-/// fold them back into read models nobody reads, an index each: so while catching up, a test account's events recorded more than a day
+/// THE LANES' THROWAWAY ACCOUNTS (Sudio's rule, kept: "you can't create throwaway test accounts you can't clean up fully"). A lane makes
+/// an account, uses it and closes it; its streams are then deleted. Until they are, a catch-up would fold them back into documents
+/// nobody reads: so while catching up, a test account's events recorded more than a day
 /// before this start are skipped. A lane running now, or within the day, is folded as any account, whether its events arrive before the
 /// catch-up ends or after. A test account is known from its own history, which comes first in a replay:
 ///   - an account whose id starts e2e, onboarded with an @example.com address (the lanes' only addresses);
-///   - a workspace such an account opened (WorkspaceCreated names its owner);
+///   - an organisation such an account opened (OrganisationOnboarded names its owner, by id only: a test account already known);
 ///   - an administrator an admin lane approved (an e2e-admin- id: lanes mint it, a person's id is their sign-in's).
 /// A real account is never one: its address is never @example.com. A registration is always folded whole: its request names no tenant
 /// yet, so skipping the rest would leave it pending; it is one document of the platform's, never an index.
@@ -26,10 +26,9 @@ public sealed class TestAccounts(DateTime startedAt)
         {
             if (Text(metadata, "tenant-id") is { } tenant && tenant.StartsWith("e2e", StringComparison.OrdinalIgnoreCase) && Lanes(Text(data, "Email"))) _ids.Add(tenant);
         }
-        else if (eventType.StartsWith("WorkspaceCreated", StringComparison.Ordinal))
+        else if (eventType.StartsWith("OrganisationOnboarded", StringComparison.Ordinal))
         {
-            if (Text(data, "OwnerId") is { } owner && owner.StartsWith("e2e", StringComparison.OrdinalIgnoreCase) && Lanes(Text(data, "OwnerEmail"))
-                && Text(metadata, "$correlationId") is { } workspace) _ids.Add(workspace);
+            if (Text(data, "OwnerId") is { } owner && _ids.Contains(owner) && Text(metadata, "$correlationId") is { } organisation) _ids.Add(organisation);
         }
         else if (eventType.StartsWith("AdminRegistrationApproved", StringComparison.Ordinal))
         {

@@ -1,15 +1,15 @@
 using System.Text.Json;
 
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 /// <summary>
-/// What every Synion projection needs from an event's metadata: the stream key, the tenant that owns it, when it applied, and
-/// who sent the command that caused it (Synion.Docs#98: sender-id and sender-kind, page | agent | admin | system; null when the
+/// What every Windlet projection needs from an event's metadata: the stream key, the tenant that owns it, when it applied, and
+/// who sent the command that caused it (sender-id and sender-kind, page | agent | admin | system; null when the
 /// command named none — one a component started itself, or one older than the sender).
 /// </summary>
 public readonly record struct EventContext(string CorrelationId, string? TenantId, DateTime Applies, string? SenderId = null, string? SenderKind = null)
 {
-    /// <summary>The tenant is the metadata's `tenant-id` (every Synion component stamps it), never a default; a missing stamp is a projection gap to log, not to guess.</summary>
+    /// <summary>The tenant is the metadata's `tenant-id` (every Windlet component stamps it), never a default; a missing stamp is a projection gap to log, not to guess.</summary>
     public static EventContext From(JsonElement metadata, DateTime? fallbackApplies = null)
     {
         var correlationId = metadata.GetCorrelationId();

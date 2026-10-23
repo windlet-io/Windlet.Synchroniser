@@ -1,6 +1,6 @@
-using Contracts;
+using Windlet.Synchroniser.Contracts;
 
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 public class SyncroniserParams<T> where T : class
 {
@@ -43,6 +43,6 @@ public class SyncroniserParams<T> where T : class
     public string? WebSocketServerUrl { get; }
     public int CatchupFrom { get; }
     public HashSet<string> IgnoresSources { get; } = [];
-    /// <summary>When set, the $all subscription is filtered server-side to streams starting with this (Synion's categories on a shared store).</summary>
+    /// <summary>When set, the $all subscription is filtered server-side to streams starting with this (Windlet's categories on a shared store).</summary>
     public string? StreamPrefix { get; }
 }

@@ -1,4 +1,4 @@
-﻿namespace Contracts;
+namespace Windlet.Synchroniser.Contracts;
 
 public interface ISyncService
 {

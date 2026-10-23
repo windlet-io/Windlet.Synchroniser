@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Core;
+using Windlet.Synchroniser.Core;
 
-namespace Tests;
+namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
 /// THE LANES' THROWAWAY ACCOUNTS (2026-10-21): a catch-up never rebuilds a test account's read models; live, or within the day, a lane's
@@ -20,12 +20,12 @@ public class TestAccountsTests
         var gate = new TestAccounts(Start);
         var lane = Meta("e2e1a2b3-0000-4000-8000-000000000001", "e2e1a2b3-0000-4000-8000-000000000001");
         var project = Meta("e2e1a2b3-0000-4000-8000-000000000001", "7c1e2d3f-0000-4000-8000-000000000002");
-        Assert.That(gate.Skips(false, LastWeek, "ProjectStartedV1", project), Is.False, "nothing is known before the account's own onboarding");
+        Assert.That(gate.Skips(false, LastWeek, "ApiKeyGeneratedV1", project), Is.False, "nothing is known before the account's own onboarding");
 
         gate.Learn("IndividualOnboardedV1", Json(new { Email = "lane-1@example.com" }), lane);
-        Assert.That((gate.Skips(false, LastWeek, "IndividualOnboardedV1", lane), gate.Skips(false, LastWeek, "ProjectStartedV1", project)), Is.EqualTo((true, true)),
+        Assert.That((gate.Skips(false, LastWeek, "IndividualOnboardedV1", lane), gate.Skips(false, LastWeek, "ApiKeyGeneratedV1", project)), Is.EqualTo((true, true)),
             "an old one is skipped while catching up, its every stream");
-        Assert.That((gate.Skips(true, LastWeek, "ProjectStartedV1", project), gate.Skips(false, Start.AddMinutes(-5), "ProjectStartedV1", project)), Is.EqualTo((false, false)),
+        Assert.That((gate.Skips(true, LastWeek, "ApiKeyGeneratedV1", project), gate.Skips(false, Start.AddMinutes(-5), "ApiKeyGeneratedV1", project)), Is.EqualTo((false, false)),
             "folded live, and folded while catching up when recorded within the day: a lane running through a restart keeps its account");
     }
 
@@ -35,22 +35,26 @@ public class TestAccountsTests
         var gate = new TestAccounts(Start);
         var real = Meta("e2e9f9f9-0000-4000-8000-000000000003", null);
         gate.Learn("IndividualOnboardedV1", Json(new { Email = "someone@company.com" }), real);
-        Assert.That(gate.Skips(false, LastWeek, "ProjectStartedV1", real), Is.False, "one in 4096 ids starts e2e: the address decides");
+        Assert.That(gate.Skips(false, LastWeek, "ApiKeyGeneratedV1", real), Is.False, "one in 4096 ids starts e2e: the address decides");
     }
 
     [Test]
-    public void A_workspace_a_test_account_opened_is_skipped_and_one_a_real_account_opened_is_not()
+    public void An_organisation_a_test_account_opened_is_skipped_and_one_a_real_account_opened_is_not()
     {
         var gate = new TestAccounts(Start);
-        var workspace = Meta("f96499af-0000-4000-8000-000000000004", "f96499af-0000-4000-8000-000000000004");
-        gate.Learn("WorkspaceCreatedV1", Json(new { OwnerId = "e2e1a2b3-0000-4000-8000-000000000001", OwnerEmail = "lane-1@example.com" }), workspace);
+        gate.Learn("IndividualOnboardedV1", Json(new { Email = "lane-1@example.com" }), Meta("e2e1a2b3-0000-4000-8000-000000000001", null));
+        var organisation = Meta("f96499af-0000-4000-8000-000000000004", "f96499af-0000-4000-8000-000000000004");
+        gate.Learn("OrganisationOnboardedV1", Json(new { OwnerId = "e2e1a2b3-0000-4000-8000-000000000001" }), organisation);
         var theirs = Meta("f1c9a7ed-0000-4000-8000-000000000005", "f1c9a7ed-0000-4000-8000-000000000005");
-        gate.Learn("WorkspaceCreatedV1", Json(new { OwnerId = "be9e0176-0000-4000-8000-000000000006", OwnerEmail = "owner@company.com" }), theirs);
-        Assert.That((gate.Skips(false, LastWeek, "MemberJoinedV1", workspace), gate.Skips(false, LastWeek, "MemberJoinedV1", theirs)), Is.EqualTo((true, false)));
+        gate.Learn("OrganisationOnboardedV1", Json(new { OwnerId = "be9e0176-0000-4000-8000-000000000006" }), theirs);
+        var unknownOwner = Meta("a1c9a7ed-0000-4000-8000-000000000009", "a1c9a7ed-0000-4000-8000-000000000009");
+        gate.Learn("OrganisationOnboardedV1", Json(new { OwnerId = "e2e99999-0000-4000-8000-000000000010" }), unknownOwner);
+        Assert.That((gate.Skips(false, LastWeek, "BillingIdentitySetV1", organisation), gate.Skips(false, LastWeek, "BillingIdentitySetV1", theirs), gate.Skips(false, LastWeek, "BillingIdentitySetV1", unknownOwner)),
+            Is.EqualTo((true, false, false)), "only an owner known to be a lane's makes its organisation one: an id alone is not enough");
     }
 
     [Test]
-    public void A_test_persons_own_documents_from_a_real_workspace_are_skipped_by_id()
+    public void A_test_persons_own_documents_from_a_real_organisation_are_skipped_by_id()
     {
         var gate = new TestAccounts(Start);
         gate.Learn("IndividualOnboardedV1", Json(new { Email = "lane-1@example.com" }), Meta("e2e1a2b3-0000-4000-8000-000000000001", null));

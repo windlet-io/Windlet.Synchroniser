@@ -1,8 +1,8 @@
-using Core;
+using Windlet.Synchroniser.Core;
 using EventStore.PositionRepository.Gprc;
 using KurrentDB.Client;
 
-namespace Tests;
+namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
 /// The saved checkpoint is a LOWER bound on durable writes: a position is saved only once a clean flush pass that

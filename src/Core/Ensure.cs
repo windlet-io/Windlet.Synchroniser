@@ -1,4 +1,4 @@
-﻿namespace Core
+namespace Windlet.Synchroniser.Core
 {
     public static class Ensure
     {

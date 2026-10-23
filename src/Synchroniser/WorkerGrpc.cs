@@ -1,32 +1,30 @@
 using System.Security.Cryptography.X509Certificates;
-using Contracts;
-using Core;
+using Windlet.Synchroniser.Contracts;
+using Windlet.Synchroniser.Core;
 using Elastic.Clients.Elasticsearch;
 using EventStore.PositionRepository.Gprc;
 using KurrentDB.Client;
 
-namespace Synchroniser;
+namespace Windlet.Synchroniser;
 
-/// <summary>Wires the platform projection: a KurrentDB client, the position stream, the document repo on the tenant-partitioned index the API reads.</summary>
+/// <summary>Wires the platform projection: a KurrentDB client, the position stream, the document repo on the one index the API reads.</summary>
 public class WorkerGrpc : WorkerBase
 {
     private readonly X509Certificate2? _certificate;
     private readonly ElasticsearchClient _elasticClient;
-    private readonly IPublishService _publishService;
 
-    public WorkerGrpc(Settings settings, ICertManager certManager, IPublishService publishService, ILogger<WorkerGrpc> logger) : base(settings, logger)
+    public WorkerGrpc(Settings settings, ICertManager certManager, ILogger<WorkerGrpc> logger) : base(settings, logger)
     {
         if (!certManager.TryGetCertificate(settings, out var certificate))
             Logger.LogInformation("No client certificate for the event store connection (plain link).");
         _certificate = certificate;
         _elasticClient = CreateElasticClient(settings);
-        _publishService = publishService;
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        Console.Title = "Synion.Synchroniser";
-        Logger.LogInformation("Starting the Synion platform projection: IntervalForIndexingDocs={Interval} CatchUpFrom={CatchUp} streams '{Prefix}*'", Settings.IntervalForIndexingDocs, Settings.CatchUpFrom, Settings.StreamPrefix);
+        Console.Title = "Windlet.Synchroniser";
+        Logger.LogInformation("Starting the Windlet platform projection: IntervalForIndexingDocs={Interval} CatchUpFrom={CatchUp} streams '{Prefix}*'", Settings.IntervalForIndexingDocs, Settings.CatchUpFrom, Settings.StreamPrefix);
         try { await base.StartAsync(cancellationToken); }
         catch (Exception ex) { Logger.LogError(ex, "Error starting the synchroniser: {Error}", ex.GetBaseException().Message); }
     }
@@ -34,20 +32,20 @@ public class WorkerGrpc : WorkerBase
     protected override ISyncService BuildPlatformSyncService(Settings s)
     {
         var documentRepo = new Platform.PlatformDocumentRepo(_elasticClient, s.PlatformElasticSearchIndex, s.IntervalForIndexingDocs, Logger);
-        return new Platform.SynchroniserService(documentRepo, _publishService, Params(documentRepo, s.PlatformPositionStreamName, "Platform", typeof(Platform.SynchroniserService).Namespace!), Logger);
+        return new Platform.SynchroniserService(documentRepo, Params(documentRepo, s.PlatformPositionStreamName, "Platform", typeof(Platform.SynchroniserService).Namespace!), Logger);
     }
 
     /// <summary>The subscription client (the position repository shares it), the repo registered as the indexer so the base flips it to synchronous writes once live.</summary>
     private SyncroniserParams<T> Params<T>(IMultiTenantIndexer<T> repo, string positionStream, string name, string callingNamespace) where T : class
     {
-        var client = CreateEventStoreClient($"synion-sync-{name}-{Guid.NewGuid():N}");
+        var client = CreateEventStoreClient($"windlet-sync-{name}-{Guid.NewGuid():N}");
         var positionRepository = BuildPositionRepository(positionStream, client, out var startFrom);
         return new SyncroniserParams<T>(client, callingNamespace, Settings.CatchUpFrom, repo, positionRepository, startFrom, streamPrefix: Settings.StreamPrefix);
     }
 
     private KurrentDBClient CreateEventStoreClient(string connectionName) => CreateEventStoreClient(Settings, connectionName, _certificate);
 
-    /// <summary>Shared with the janitor entry: the same connection settings, keepalive and client certificate as the projections.</summary>
+    /// <summary>The connection settings, keepalive and client certificate every subscription of this host uses.</summary>
     public static KurrentDBClient CreateEventStoreClient(Settings settings, string connectionName, X509Certificate2? certificate)
     {
         var connSettings = KurrentDBClientSettings.Create(settings.EventStore_Link);
@@ -83,7 +81,7 @@ public class WorkerGrpc : WorkerBase
             uriBuilder.UserName = settings.ElasticSearchUsername;
             uriBuilder.Password = settings.ElasticSearchPassword;
         }
-        // The cluster's Elasticsearch presents a private CA; the sibling platform accepts it the same way.
+        // The cluster's Elasticsearch presents a private CA; the sibling platforms accept it the same way.
         var config = new ElasticsearchClientSettings(uriBuilder.Uri).ServerCertificateValidationCallback((_, _, _, _) => true);
         return new ElasticsearchClient(config);
     }

@@ -1,10 +1,10 @@
-using Contracts;
-using Core;
+using Windlet.Synchroniser.Contracts;
+using Windlet.Synchroniser.Core;
 using Elastic.Clients.Elasticsearch;
 using Microsoft.Extensions.Logging.Abstractions;
-using Tests.Fakes;
+using Windlet.Synchroniser.Tests.Fakes;
 
-namespace Tests;
+namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
 /// The store's contract, on the real <see cref="DocumentRepo{T}"/> over a fake Elasticsearch: while the subscription

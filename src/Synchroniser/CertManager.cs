@@ -1,11 +1,11 @@
-﻿using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography.X509Certificates;
 using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.OpenSsl;
 using Org.BouncyCastle.Pkcs;
 using Org.BouncyCastle.Security;
-using Contracts;
+using Windlet.Synchroniser.Contracts;
 
-namespace Synchroniser;
+namespace Windlet.Synchroniser;
 
 public class CertManager : ICertManager
 {

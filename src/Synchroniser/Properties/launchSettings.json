@@ -6,7 +6,7 @@
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "dev"
       },
-      "applicationUrl": "http://localhost:5065"
+      "applicationUrl": "http://localhost:5185"
     },
     "Container (Dockerfile)": {
       "commandName": "Docker"

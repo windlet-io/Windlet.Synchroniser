@@ -1,7 +1,7 @@
 using EventStore.PositionRepository.Gprc;
 using KurrentDB.Client;
 
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 /// <summary>
 /// Makes the saved checkpoint a LOWER bound on durable writes. The wrapped repository saves whatever was last

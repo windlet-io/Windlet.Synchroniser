@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using Contracts;
+using Windlet.Synchroniser.Contracts;
 using EventStore.PositionRepository.Gprc;
 using KurrentDB.Client;
 using Microsoft.Extensions.Logging;
@@ -9,7 +9,7 @@ using ResolvedEvent = KurrentDB.Client.ResolvedEvent;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Tests")]
 
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
 {
@@ -64,7 +64,6 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
 
     protected CancellationTokenSource CancellationToken = new();
 
-    //protected Dictionary<string, WebPubSubServiceClient> PubSubClients = [];
     private readonly Random _rnd = new();
 
     // Catch-up liveness signal. While the subscription is still catching up, the read model is stale — queries
@@ -141,19 +140,8 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
             Logger.LogError("EventStore connection not recognised");
     }
 
-    /// <summary>One event through its handler and <see cref="Handled"/>, with what it changes told under the correlation its
-    /// stream may name (<see cref="TellContext.For"/>). The live subscription and the tests come in here alike.</summary>
-    public void ProcessEventAppeared(string eventType, JsonElement data, JsonElement metaData, string? streamId = null)
-    {
-        using (TellContext.Of(TellContext.For(streamId, metaData)))
-        {
-            HandlingFunctions[eventType](data, metaData);
-            Handled(eventType, data, metaData);
-        }
-    }
-
-    /// <summary>After an event's own handler: what every handled event adds besides its own fold (the account's history, Synion.Docs#98).</summary>
-    protected virtual void Handled(string eventType, JsonElement data, JsonElement metaData) { }
+    /// <summary>One event through its handler, as the live subscription hands it over: the tests come in here.</summary>
+    public void ProcessEventAppeared(string eventType, JsonElement data, JsonElement metaData) => HandlingFunctions[eventType](data, metaData);
 
     protected abstract Dictionary<string, Action<JsonElement, JsonElement>> CreateHandlers();
 
@@ -263,7 +251,7 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
     /// than <see cref="CatchupStaleAfter"/>. Extracted so the threshold behaviour is unit-testable.</summary>
     internal bool IsCatchupStale(TimeSpan elapsed) => elapsed >= CatchupStaleAfter;
 
-    /// <summary>Caught up: from here a fold tells the hub. Internal so a test can fold an event as the live projection does.</summary>
+    /// <summary>Caught up: from here a write goes straight to Elasticsearch. Internal so a test can fold an event as the live projection does.</summary>
     internal void StartLiveProcessing()
     {
         LiveProcessingStarted = true;
@@ -329,16 +317,8 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
                 // A lane's throwaway account is not rebuilt by a catch-up: its history is skipped until its streams are deleted (TestAccounts).
                 // Skipped, not returned: its position still counts, so a resubscription never brings it back as live.
                 TestAccounts.Learn(evt.Event.EventType, data, metaData);
-                // ScopeContext.PushProperties(metaData.ConvertMetadata());
-                // ScopeContext.PushProperty("Namespace", CallingNamespace);
-
-                // What this event changes is told with the correlation its stream may name (Synion.Docs#100).
                 if (!TestAccounts.Skips(LiveProcessingStarted, evt.Event.Created, evt.Event.EventType, metaData))
-                using (TellContext.Of(TellContext.For(evt.Event.EventStreamId, metaData)))
-                {
                     handler(data, metaData);
-                    Handled(evt.Event.EventType, data, metaData);
-                }
             }
 
             Interlocked.Increment(ref _eventsProcessed); // progress counter for the catch-up heartbeat
@@ -358,10 +338,6 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
         {
             Logger.LogError(e, $"{CallingNamespace}.{evt.Event.EventType}|{e.GetBaseException().Message}");
             Errors += 1;
-        }
-        finally
-        {
-            // ScopeContext.Clear();
         }
     }
 
@@ -394,12 +370,6 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
 
             Logger.LogInformation("Synchroniser stopped.");
         }
-    }
-
-    private static string Truncate(string value, int maxLength)
-    {
-        if (string.IsNullOrEmpty(value)) return value;
-        return value.Length <= maxLength ? value : value.Substring(0, maxLength);
     }
 
     protected virtual void HandleTenantForgottenV1(JsonElement data, JsonElement metadata)

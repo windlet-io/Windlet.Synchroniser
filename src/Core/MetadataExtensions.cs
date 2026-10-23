@@ -1,9 +1,9 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
-using Contracts;
+using Windlet.Synchroniser.Contracts;
 
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 public static class MetadataExtensions
 {

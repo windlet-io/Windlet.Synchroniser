@@ -1,4 +1,4 @@
-namespace Core;
+namespace Windlet.Synchroniser.Core;
 
 /// <summary>
 /// An indexer whose write buffer a checkpoint gate can observe: whether a write is durable the moment it is made,

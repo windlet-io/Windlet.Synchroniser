@@ -1,6 +1,6 @@
-﻿using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography.X509Certificates;
 
-namespace Contracts;
+namespace Windlet.Synchroniser.Contracts;
 
 public interface ICertManager
 {
