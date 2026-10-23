@@ -667,6 +667,12 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     {
         var outcome = new BulkOutcome();
         foreach (var batch in writes.Chunk(BulkBatchSize))
+            SendBatch(batch, outcome);
+        return outcome;
+    }
+
+    private void SendBatch(PendingWrite[] batch, BulkOutcome outcome)
+    {
         {
             BulkResponse? response = null;
             string? failure = null;
@@ -696,11 +702,32 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 failure ??= response?.ElasticsearchServerError?.Error?.Reason
                             ?? response?.ApiCallDetails?.OriginalException?.GetBaseException().Message
                             ?? $"HTTP {status?.ToString() ?? "no response"}";
-                Logger.LogError("Bulk request to {Index} failed for {Count} document(s): {Reason}", IndexName, batch.Length, failure);
+                // Elasticsearch's words about a whole request may name any document in it (an id too long, say).
+                foreach (var write in batch)
+                    failure = Scrub(failure, write.StoredId)!;
+                if (Refused(status) && batch.Length > 1)
+                {
+                    // One write it can never take refuses the whole request: each again on its own, so the others land and
+                    // only that one is refused, rather than holding them all, and the checkpoint with them, for good.
+                    Logger.LogError("Bulk request to {Index} was refused for {Count} document(s) ({Reason}): sending each on its own", IndexName, batch.Length, failure);
+                    foreach (var write in batch)
+                        SendBatch([write], outcome);
+                    return;
+                }
                 outcome.FirstFailure ??= failure;
                 foreach (var write in batch)
-                    outcome.Held.Add(write.Id);
-                continue;
+                {
+                    if (Refused(status))
+                    {
+                        outcome.RefusedIds.Add(write.Id);
+                        Logger.LogError("Elasticsearch refused document {Id} in index {Index} — dropped: {Reason}", LogId(write.StoredId), write.Index, failure);
+                    }
+                    else
+                        outcome.Held.Add(write.Id);
+                }
+                if (!Refused(status))
+                    Logger.LogError("Bulk request to {Index} failed for {Count} document(s): {Reason}", IndexName, batch.Length, failure);
+                return;
             }
 
             // Items come back in request order.
@@ -715,7 +742,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
 
                 var reason = Scrub(item.Error?.Reason, write.StoredId) ?? $"status {item.Status}";
                 outcome.FirstFailure ??= reason;
-                if (item.Status == 400)
+                if (Refused(item.Status))
                 {
                     // Refused as it is (a mapping it cannot satisfy): retrying can never succeed, and holding it
                     // would hold the checkpoint with it for good. The live path skips such an event the same way.
@@ -729,8 +756,14 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 }
             }
         }
-        return outcome;
     }
+
+    /// <summary>
+    /// Whether Elasticsearch refused a request as it is, so sending it again can never succeed: a 4xx, but not a timeout (408), a
+    /// throttle (429) or a credential it does not take now (401, 403: a key rotated or expired is the operator's to put right,
+    /// and every write waits for it rather than being lost).
+    /// </summary>
+    private static bool Refused(int? status) => status is >= 400 and < 500 and not 401 and not 403 and not 408 and not 429;
 
     // The live bulk path. Every write Elasticsearch acknowledged supersedes a copy still held from a failed flush —
     // whatever happened to the others, or a later drain would put the older copy back over it. Then a write that did
@@ -799,14 +832,14 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     }
 
     /// <summary>
-    /// The exception a call Elasticsearch did not answer as asked fails the event with: refused (a 4xx other than a timeout or a
-    /// throttle: the request can never succeed as it is) or <see cref="StoreUnavailableException"/> (no answer, a 5xx, a 408 or
-    /// a 429: the same request may succeed in a moment). It says what Elasticsearch answered, never the request.
+    /// The exception a call Elasticsearch did not answer as asked fails the event with: refused (<see cref="Refused"/>: the request
+    /// can never succeed as it is) or <see cref="StoreUnavailableException"/> (no answer, a 5xx, a timeout, a throttle, a
+    /// credential not taken: the same request may succeed later). It says what Elasticsearch answered, never the request.
     /// </summary>
     private Exception Failure(string what, Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse? response, string? storedId = null)
     {
         var message = $"{what}: {Answer(response, storedId)}";
-        return response?.ApiCallDetails?.HttpStatusCode is >= 400 and < 500 and not 408 and not 429
+        return Refused(response?.ApiCallDetails?.HttpStatusCode)
             ? new InvalidOperationException(message)
             : new StoreUnavailableException(message);
     }
@@ -831,8 +864,8 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         if (string.IsNullOrEmpty(reason)) return reason;
         var preview = reason.IndexOf("Preview of field's value", StringComparison.Ordinal);
         if (preview >= 0) reason = reason[..preview] + "(the value is withheld)";
-        reason = System.Text.RegularExpressions.Regex.Replace(reason, "id '([^']*)'", m => $"id '{LogId(m.Groups[1].Value)}'");
-        return storedId is { Length: > 0 } ? reason.Replace(storedId, LogId(storedId), StringComparison.Ordinal) : reason;
+        if (storedId is { Length: > 0 }) reason = reason.Replace(storedId, LogId(storedId), StringComparison.Ordinal);
+        return System.Text.RegularExpressions.Regex.Replace(reason, "id '([^']*)'", m => $"id '{LogId(m.Groups[1].Value)}'");
     }
 
     // The write buffer of one tenant. Null = a pending delete. Private: nothing outside this class reads or writes

@@ -177,7 +177,8 @@ public class DocumentRepoTests
     }
 
     [TestCase(503, TestName = "A_flush_Elasticsearch_answered_503_keeps_every_document_and_announces_nothing")]
-    [TestCase(413, TestName = "A_flush_Elasticsearch_would_not_take_as_a_whole_keeps_every_document_and_announces_nothing")]
+    [TestCase(429, TestName = "A_flush_Elasticsearch_throttled_keeps_every_document_and_announces_nothing")]
+    [TestCase(403, TestName = "A_flush_whose_credential_Elasticsearch_did_not_take_keeps_every_document_and_announces_nothing")]
     public void A_flush_that_failed_as_a_whole(int status)
     {
         _repo.Index(N("a", "one"), Tenant);

@@ -193,6 +193,10 @@ public sealed class FakeElasticsearch : IDisposable
             return Error(failing, "unavailable_exception", $"bulk answered {failing}");
 
         var lines = body.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        // Elasticsearch refuses a whole bulk whose any id is over 512 bytes, naming the id.
+        foreach (var line in lines)
+            if (JsonNode.Parse(line) is JsonObject { Count: 1 } action && action.Single().Value?["_id"]?.GetValue<string>() is { } tooLong && Encoding.UTF8.GetByteCount(tooLong) > 512)
+                return Error(400, "action_request_validation_exception", $"Validation Failed: 1: id [{tooLong}] is too long, must be no longer than 512 bytes but was: {Encoding.UTF8.GetByteCount(tooLong)};");
         var items = new JsonArray();
         var errors = false;
         for (var i = 0; i < lines.Length; i++)

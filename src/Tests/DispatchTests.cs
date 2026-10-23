@@ -77,6 +77,17 @@ public class DispatchTests
     }
 
     [Test]
+    public async Task A_fold_whose_credential_Elasticsearch_does_not_take_now_waits_for_it()
+    {
+        await Fold(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
+        _es.FailNextWrites = 3;
+        _es.FailWritesWith = 403;
+
+        Assert.That(await Fold(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, Tenant, T0.AddMinutes(1)), Is.True, "a key rotated is put right; the event is not lost meanwhile");
+        Assert.That(Account()!.KeyHash, Is.EqualTo(new string('a', 64)));
+    }
+
+    [Test]
     public async Task A_fold_the_store_refuses_as_it_is_is_let_through_at_once()
     {
         await Fold(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);

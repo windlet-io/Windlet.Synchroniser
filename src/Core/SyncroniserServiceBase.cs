@@ -319,7 +319,9 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
         }
         catch (OperationCanceledException) when (_cts.IsCancellationRequested)
         {
-            // Stopping while a fold waited on the store: not a failure of the event, which the next start replays.
+            // Stopping while a fold waited on the store: not a failure of the event, and the subscription ends here, before
+            // any later event can move the checkpoint past this one; the next start replays it.
+            throw;
         }
         catch (Exception e)
         {
@@ -365,8 +367,10 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
                 handler(data, metaData);
                 return true;
             }
-            catch (StoreUnavailableException e) when (!cancellationToken.IsCancellationRequested)
+            catch (StoreUnavailableException e)
             {
+                // Stopping: the fold did not land, and nothing after it may be handled (HandleEvent lets this through).
+                cancellationToken.ThrowIfCancellationRequested();
                 var delay = RetryDelays.Length == 0 ? TimeSpan.Zero : RetryDelays[Math.Min(attempt, RetryDelays.Length - 1)];
                 Logger.LogError("{Namespace}.{Event} failed ({Reason}); trying again in {Delay} s (attempt {Attempt})", CallingNamespace, eventType, e.Message, delay.TotalSeconds, attempt + 1);
                 await Task.Delay(delay, cancellationToken);

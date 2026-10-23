@@ -186,6 +186,25 @@ public class SharedIndexTests
     }
 
     [Test]
+    public void A_bulk_refused_as_a_whole_is_sent_again_one_write_at_a_time_and_only_the_one_it_cannot_take_is_dropped()
+    {
+        var tooLong = "SECRET" + new string('x', 600);   // an id over 512 bytes: Elasticsearch refuses the whole bulk, naming it
+        using var repo = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", Buffered, _log);
+        repo.Index(new Platform.Model.PlatformDoc { Id = "r-1", DocType = "Registration" }, Platform.SynchroniserService.PlatformTenantId);
+        repo.Index(new Platform.Model.PlatformDoc { Id = tooLong, DocType = "Registration" }, Platform.SynchroniserService.PlatformTenantId);
+        repo.Index(new Platform.Model.PlatformDoc { Id = "DEVICE'CODE-TAIL", DocType = "Registration" }, Platform.SynchroniserService.PlatformTenantId);
+        _es.BulkItemStatus[$"{Platform.SynchroniserService.PlatformTenantId}:DEVICE'CODE-TAIL"] = 400;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(repo.FlushAllTenants(), Is.True, "what can never land is dropped: the buffer drains and the checkpoint moves");
+            Assert.That(repo.PendingWrites, Is.Zero);
+            Assert.That(_es.Has("windlet-platform", $"{Platform.SynchroniserService.PlatformTenantId}:r-1"), Is.True, "the good write lands");
+            Assert.That(_log.ToString(), Does.Not.Contain("SECRET").And.Not.Contain("CODE-TAIL"), "no id, however it is quoted, in a log line");
+        });
+    }
+
+    [Test]
     public void A_document_that_cannot_carry_its_partition_cannot_share_an_index()
     {
         Assert.That(() => new UnpartitionedRepo(_es.Client), Throws.ArgumentException);
