@@ -703,8 +703,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                             ?? response?.ApiCallDetails?.OriginalException?.GetBaseException().Message
                             ?? $"HTTP {status?.ToString() ?? "no response"}";
                 // Elasticsearch's words about a whole request may name any document in it (an id too long, say).
-                foreach (var write in batch)
-                    failure = Scrub(failure, write.StoredId)!;
+                failure = ScrubAll(failure, batch.Select(w => w.StoredId))!;
                 if (Refused(status) && batch.Length > 1)
                 {
                     // One write it can never take refuses the whole request: each again on its own, so the others land and
@@ -759,11 +758,12 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     }
 
     /// <summary>
-    /// Whether Elasticsearch refused a request as it is, so sending it again can never succeed: a 4xx, but not a timeout (408), a
-    /// throttle (429) or a credential it does not take now (401, 403: a key rotated or expired is the operator's to put right,
-    /// and every write waits for it rather than being lost).
+    /// Whether Elasticsearch refused a request as it is, so sending it again can never succeed: a 400, the request or the
+    /// document itself is wrong. Every other failure may pass (a 5xx, a timeout, a throttle, a credential rotated, a 404 or a 405
+    /// from a gateway in front of a cluster being moved) and is held or waited on, never dropped: a document dropped is an event
+    /// lost for good once the checkpoint passes it.
     /// </summary>
-    private static bool Refused(int? status) => status is >= 400 and < 500 and not 401 and not 403 and not 408 and not 429;
+    private static bool Refused(int? status) => status == 400;
 
     // The live bulk path. Every write Elasticsearch acknowledged supersedes a copy still held from a failed flush —
     // whatever happened to the others, or a later drain would put the older copy back over it. Then a write that did
@@ -859,13 +859,27 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     /// for a registration) and quote the value it could not take (an email, an agent's label). The id becomes its LogId, and
     /// the quoted value is withheld.
     /// </summary>
-    private string? Scrub(string? reason, string? storedId)
+    private string? Scrub(string? reason, string? storedId) => ScrubAll(reason, storedId is null ? [] : [storedId]);
+
+    /// <summary>
+    /// <see cref="Scrub"/> for words that may name any of several documents: every exact stored id is replaced first, longest
+    /// first, then whatever other id the words quote, once, leaving an id already replaced as it is. So an id holding a quote
+    /// is never cut in two by the quoted-id pass, whatever order the ids come in.
+    /// </summary>
+    internal string? ScrubAll(string? reason, IEnumerable<string> storedIds)
     {
         if (string.IsNullOrEmpty(reason)) return reason;
         var preview = reason.IndexOf("Preview of field's value", StringComparison.Ordinal);
         if (preview >= 0) reason = reason[..preview] + "(the value is withheld)";
-        if (storedId is { Length: > 0 }) reason = reason.Replace(storedId, LogId(storedId), StringComparison.Ordinal);
-        return System.Text.RegularExpressions.Regex.Replace(reason, "id '([^']*)'", m => $"id '{LogId(m.Groups[1].Value)}'");
+        var replaced = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in storedIds.Where(i => i.Length > 0).Distinct().OrderByDescending(i => i.Length))
+        {
+            var logged = LogId(id);
+            reason = reason.Replace(id, logged, StringComparison.Ordinal);
+            replaced.Add(logged);
+        }
+        return System.Text.RegularExpressions.Regex.Replace(reason, "id '([^']*)'",
+            m => replaced.Contains(m.Groups[1].Value) ? m.Value : $"id '{LogId(m.Groups[1].Value)}'");
     }
 
     // The write buffer of one tenant. Null = a pending delete. Private: nothing outside this class reads or writes

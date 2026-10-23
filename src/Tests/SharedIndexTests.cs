@@ -205,6 +205,32 @@ public class SharedIndexTests
     }
 
     [Test]
+    public void Elasticsearchs_words_about_several_documents_name_none_of_the_platforms_whatever_their_order()
+    {
+        var platform = Platform.SynchroniserService.PlatformTenantId;
+        using var repo = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", Buffered, _log);
+        var quoted = $"{platform}:DEVICE'CODE-TAIL";
+        foreach (var other in new[] { $"{platform}:0", $"{platform}:x", "alice:a-1" })
+        foreach (var ids in new[] { new[] { other, quoted }, new[] { quoted, other } })
+        {
+            var scrubbed = repo.ScrubAll($"failed: id '{quoted}' bad", ids)!;
+            Assert.That(scrubbed, Does.Not.Contain("CODE-TAIL").And.Contain(Platform.PlatformDocumentRepo.Redacted(quoted)), string.Join(", ", ids));
+        }
+    }
+
+    [Test]
+    public void A_document_a_bulk_answered_404_for_is_held_never_dropped()
+    {
+        using var repo = new NoteRepo(_es.Client, Buffered, _log);
+        repo.Index(N("x", "held"), Alice);
+        _es.BulkItemStatus["alice:x"] = 404;
+
+        Assert.That((repo.FlushAllTenants(), repo.PendingWrites), Is.EqualTo((false, 1)), "a 404 may pass: dropping it would let the checkpoint pass an event that never landed");
+        _es.BulkItemStatus.Clear();
+        Assert.That((repo.FlushAllTenants(), _es.Has(NotesIndex, "alice:x")), Is.EqualTo((true, true)));
+    }
+
+    [Test]
     public void A_document_that_cannot_carry_its_partition_cannot_share_an_index()
     {
         Assert.That(() => new UnpartitionedRepo(_es.Client), Throws.ArgumentException);
