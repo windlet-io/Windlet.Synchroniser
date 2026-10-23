@@ -8,9 +8,9 @@ ONE flat Elasticsearch document class in ONE index every account shares, and Win
 the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command
 or tells anybody anything: the live channel is the API's BEST event stream.
 
-Started on 2026-10-23 from a copy of Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern), with Sudio's
-film domain, its SignalR hub, its presence leases and its RabbitMQ change stream taken out; kept are the subscription, the
-store with its write buffer and flush-gated checkpoint, the doctype mechanism, the health endpoint and the tests of each.
+It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its SignalR hub,
+its presence leases and its RabbitMQ change stream: the subscription, the store with its write buffer and flush-gated
+checkpoint, the doctype mechanism, the health endpoint and the tests of each are kept.
 
 ```text
 KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServiceBase<PlatformDoc>) ──▶ windlet-platform
@@ -29,7 +29,9 @@ Elasticsearch is shared with DotQuant and Sudio and near its shard limit, so Win
 - every document is stored under `_id` = `{partition}:{id}`, so an id a client minted (a support message's) can never land
   on another account's document;
 - every search the projection makes is held to one partition (a `partition.keyword` filter), and forgetting an account
-  (`TenantForgottenV1`) deletes its partition by query, never the index.
+  (`TenantForgottenV1`) deletes its partition by query, after a refresh so the last writes go too, never the index;
+- the index is created with its mapping (`DocumentRepo.Mappings`): dates, numbers and flags by their C# types, no date or
+  number detection, so a message that reads "2026-10-23" cannot make `message` a date field for every account.
 
 No second index is needed today: the read model is a few thousand small documents per active account at most, and the one
 cross-account read (a node's workloads, below) is a term query on the same index.
@@ -38,18 +40,18 @@ cross-account read (a node's workloads, below) is a term query on the same index
 
 | DocType | Partition, id | Fed by (Windlet.Accounting's streams) | What it answers |
 |---|---|---|---|
-| `Account` | the account, its id | `IndividualOnboardedV1` (kind individual, email), `OrganisationOnboardedV1` (kind organisation, name, owner, billing identity), `BillingIdentitySetV1` (the whole identity, replaced), `ApiKeyGeneratedV1` (`keyHash`, `keyLabel`, `keyCreatedAt` = `$applies`; a claim lands here under the registration's correlation, `tenant-id` names the account), `AccountClosedV1` (`closedAt`, the key cleared) | get-account; the API's key gate and the tenants root (by `keyHash`) |
+| `Account` | the account, its id | `IndividualOnboardedV1` (kind individual, email), `OrganisationOnboardedV1` (kind organisation, name, owner, billing identity), `BillingIdentitySetV1` (the whole identity, replaced), `ApiKeyGeneratedV1` (`keyHash`, `keyLabel`, `keyCreatedAt` = `$applies`; a key claimed through a registration is recorded on the account's stream like one minted on the page), `AccountClosedV1` (`closedAt`, the key cleared) | get-account; the API's key gate and the tenants root (by `keyHash`) |
 | `Registration` | `platform-001`, the registration id (the device code: never logged) | `RegistrationRequestedV1` (pending, `userCode`, `agentLabel`, `expiresAt`), `RegistrationApprovedV1`, `RegistrationDeniedV1`, `RegistrationClaimedV1` (`status`, `tenantId` of the account that decided) | get-registration (by `userCode`), the device flow's polling and claim |
 | `AdminRegistration` | `platform-001`, the registration id | `AdminRegistrationRequestedV1`, `…ApprovedV1`, `…DeniedV1`, `…ClaimedV1` | the admin lane, when the API has one |
 | `Administrator` | `platform-001`, the administrator's id | `AdminKeyIssuedV1` (born with the first key), `AdminKeyRevokedV1` | the admin lane's key gate |
-| `Feedback`, `SupportReply` | the account, the message id | `FeedbackSubmittedV1`, `SupportReplyPostedV1`, `SupportReplyPostedV2` (one document per message; an id naming a document of another kind is refused) | the support thread, when the API serves it |
+| `Feedback`, `SupportReply` | the account, the message id | `FeedbackSubmittedV1`, `SupportReplyPostedV1`, `SupportReplyPostedV2` (one document per message, written once: an id naming a document of another kind, or an earlier message with other words, is refused and logged) | the support thread, when the API serves it |
 | `Order` | the ordering account, the order id | **no event yet** (below) | get-orders, get-workloads, get-usage, get-node's workloads |
 | `Node` | the operator's account, the node id | **no event yet** (below) | get-nodes, get-node, the node keys on get-account, the node's key gate |
 
 `Order` and `Node` are in the model (`Model/PlatformDoc.cs`) with the fields the queries read, so the API's reader and the
 component that will raise their events have one shape to meet; nothing writes them until the events exist. Usage is not a
-document: get-usage is computed at read time from the orders (`startedAt`, `endedAt`, `pricePerSecond`, `currency`,
-`outcome` lost = end inferred), as the API's in-memory platform computes it now; the cap is on the `Account`.
+document: get-usage is computed at read time from the orders, as the API's in-memory platform computes it now; the cap
+will be on the `Account` once an event sets it.
 
 ## What the queries need that no event carries yet
 
@@ -90,12 +92,13 @@ over this index answers `IDataReader` and the queries so, every search filtered 
 | `TryGetRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` Registration |
 | `TryGetPendingRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` Registration, `userCode.keyword` = the normalised code, `status.keyword` pending (expired is derived from `expiresAt`) |
 | get-orders (`phase`, `limit`), get-workloads | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
-| get-usage | the same orders with a `startedAt`, clipped to the window by the API; the cap from the Account (`capAmount`, `capCurrency`) |
+| get-usage | the tenant's orders: those with a `startedAt` for the jobs and `spent` (to `endedAt`, or now while live; `outcome` lost = end inferred), and the live ones for `held` (what is left of `deadlineSeconds` at `pricePerSecond`, the whole deadline for one not started yet); the cap: the Account's `capAmount`/`capCurrency` when set, else the API's default (today `Fake.CapAmount` and the menu's currency) |
 | get-nodes | `docType` Node in the tenant's partition |
 | get-node | the Node by `name.keyword` in the tenant's partition, then its workloads: `docType` Order, `nodeId.keyword` = the node's id, **across partitions** (the one read that is not held to one; the holder is the order's `partition`, shown opaque to another account) |
 | get-menu | not a projection: the menu is the API's configuration |
 
-Field names are camelCase as the client maps them; a string is matched exactly on its `.keyword` sub-field.
+Every order view also returns `cloud` (the Order's `cloud`, `windlet` for Windlet's own market). Field names are camelCase
+as the client maps them; a string is matched exactly on its `.keyword` sub-field.
 
 ## Run it
 
@@ -106,13 +109,15 @@ dotnet test Windlet.Synchroniser.slnx
 cd Synchroniser && dotnet run     # http://localhost:5185/health (ASPNETCORE_URLS overrides)
 ```
 
-`appsettings.json` + `appsettings.dev.json` (environment `dev`): a local KurrentDB on `:2113` and Elasticsearch on `:9200`
-with the testbed's well-known local defaults; production gets every value from the environment under the same names, and
-no secret is ever committed. `CatchUpFrom` is 0: every start replays `$all` from the beginning over the index the last
+`appsettings.json` + `appsettings.dev.json` (environment `dev`, which the launch profile sets): a local KurrentDB on `:2113`
+and Elasticsearch on `:9200` with the testbed's well-known local defaults. Without `ASPNETCORE_ENVIRONMENT` (an image) only
+`appsettings.json` and the environment are read, under the same names; no secret is ever committed. `CatchUpFrom` is 0: every start replays `$all` from the beginning over the index the last
 start left (1 resumes from the position stream, 2 starts live).
 
 The tests need nothing: the folds run over an in-memory store (`PlatformTests`), the store over a fake Elasticsearch
-(`DocumentRepoTests`, `SharedIndexTests`), and the catch-up runs the real service over the real store twice
+(`DocumentRepoTests`, `SharedIndexTests`), the subscription's dispatch (`FoldAsync`: what is passed over, a lane's old account
+skipped, a fold the store failed tried again after 1, 2 and 4 seconds) in `DispatchTests`, and the catch-up runs the real
+service over the real store twice
 (`CatchUpFoldTests`): over the fake, and over a local Elasticsearch wherever one answers on loopback, in one throwaway
 replica-less index deleted after each test.
 

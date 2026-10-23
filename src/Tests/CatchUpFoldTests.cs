@@ -68,7 +68,8 @@ public class CatchUpFoldTests(Store store)
             Assert.Ignore($"no Elasticsearch answers at {link}: these cases run where the testbed is up");
 
         _index = $"windlet-platform-e2e-{Guid.NewGuid():N}";
-        var created = _client.Indices.Create(_index, c => c.Settings(s => s.NumberOfReplicas(0)));
+        // As the repo creates it (its mapping), but without the replica a single node can never place.
+        var created = _client.Indices.Create<PlatformDoc>(_index, c => c.Settings(s => s.NumberOfReplicas(0)).Mappings(Windlet.Synchroniser.Core.DocumentRepo<PlatformDoc>.Mappings));
         Assert.That(created.IsValidResponse, Is.True, created.DebugInformation);
     }
 
@@ -133,7 +134,7 @@ public class CatchUpFoldTests(Store store)
             Assert.That(p.Repo.FlushAllTenants(), Is.True);   // Elasticsearch now holds the registration PENDING and the account keyless…
         p.Send(new RegistrationApprovedV1 { TenantId = Tenant, ApprovedAt = T0.AddMinutes(2) }, Registration, Tenant, T0.AddMinutes(2));
         p.Send(new RegistrationClaimedV1 { TenantId = Tenant, KeyLabel = "Claude Desktop", ClaimedAt = T0.AddMinutes(3) }, Registration, Tenant, T0.AddMinutes(3));
-        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "Claude Desktop" }, Registration, Tenant, T0.AddMinutes(3));   // …and the buffer holds them moved on
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(3));   // …and the buffer holds them moved on
         p.Send(new BillingIdentitySetV1 { LegalName = "Jo Bloggs Trading", AddressLines = ["2 Low Rd"], Country = "IE", BillingEmail = "jo@x.com", SetAt = T0.AddMinutes(4) }, Tenant, Tenant, T0.AddMinutes(4));
         if (arrival != Arrival.Live)
             p.Repo.WithNoDelay();   // caught up: the hand-over flush
@@ -176,6 +177,34 @@ public class CatchUpFoldTests(Store store)
         });
     }
 
+    [Test]
+    public void Forgetting_an_account_just_written_live_removes_every_document_of_its_partition_and_none_of_another()
+    {
+        using var p = Projection(live: true);
+        p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, Tenant, T0.AddMinutes(1));
+        p.Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "hello" }, Tenant, Tenant, T0.AddMinutes(1));
+        p.Send(new IndividualOnboardedV1 { Email = "other@company.com", OnboardedAt = T0 }, Other, Other, T0);
+
+        // At once: live writes are not searchable until a refresh, and a delete by query reaches only what is.
+        var (data, metadata) = Events.Of(new { TenantId = Tenant }, Tenant, Tenant, T0.AddMinutes(2));
+        p.Service.ProcessEventAppeared("TenantForgottenV1", data, metadata);
+
+        Assert.That((Stored(Tenant), Stored("f-1"), Stored(Other, Other)?.Email), Is.EqualTo(((PlatformDoc?)null, (PlatformDoc?)null, (string?)"other@company.com")));
+    }
+
+    [Test]
+    public void A_text_that_reads_as_a_date_never_fixes_its_fields_type_for_the_other_accounts()
+    {
+        using var p = Projection(live: true);
+        p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
+        p.Send(new IndividualOnboardedV1 { Email = "other@company.com", OnboardedAt = T0 }, Other, Other, T0);
+        p.Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "2026-10-23", Page = "2026-10-23" }, Tenant, Tenant, T0.AddMinutes(1));
+        p.Send(new FeedbackSubmittedV1 { FeedbackId = "f-2", Message = "my job never started", Page = "/orders" }, Other, Other, T0.AddMinutes(2));
+
+        Assert.That((Stored("f-1")?.Message, Stored("f-2", Other)?.Message), Is.EqualTo(((string?)"2026-10-23", (string?)"my job never started")));
+    }
+
     // ── every start: the whole history again, over the index the last start left ──
 
     private static void History(Projector p, bool closeTheAccount)
@@ -184,7 +213,7 @@ public class CatchUpFoldTests(Store store)
         p.Send(new RegistrationRequestedV1 { AgentLabel = "Claude Desktop", UserCode = "7HGDC6W7", CreatedAt = T0.AddMinutes(1), ExpiresAt = T0.AddMinutes(16) }, Registration, null, T0.AddMinutes(1));
         p.Send(new RegistrationApprovedV1 { TenantId = Tenant, ApprovedAt = T0.AddMinutes(2) }, Registration, Tenant, T0.AddMinutes(2));
         p.Send(new RegistrationClaimedV1 { TenantId = Tenant, KeyLabel = "Claude Desktop", ClaimedAt = T0.AddMinutes(3) }, Registration, Tenant, T0.AddMinutes(3));
-        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "Claude Desktop" }, Registration, Tenant, T0.AddMinutes(3));
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(3));
         p.Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "hello", Email = "person@company.com" }, Tenant, Tenant, T0.AddMinutes(4));
         p.Send(new OrganisationOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0.AddMinutes(5), LegalName = "Acme Ltd", AddressLines = ["1 High St"], Country = "GB", BillingEmail = "b@acme.com" }, Other, Other, T0.AddMinutes(5));
         if (closeTheAccount)

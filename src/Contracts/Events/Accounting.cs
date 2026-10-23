@@ -4,7 +4,7 @@ namespace Windlet.Synchroniser.Contracts.Events.Accounting;
 // $correlationId, the command's $applies and the account's tenant-id in the metadata. A contract carries only what a
 // projection reads; an event's time is its own when it has one, else $applies.
 
-// ── ManagingAccount (stream WindletAccounting-ManagingAccount-{account id}) ──
+// ── ManagingAccount (stream <category>-ManagingAccount-{account id}; the category must start with Windlet to be read, README) ──
 
 /// <summary>A person's account opened, keyed by their sign-in's subject.</summary>
 public class IndividualOnboardedV1
@@ -79,7 +79,7 @@ public class SupportReplyPostedV2
     public string? Email { get; set; }
 }
 
-// ── Registering (stream WindletAccounting-Registering-{registration id}: the device code, a secret) ──
+// ── Registering (stream <category>-Registering-{registration id}: the device code, a secret) ──
 
 /// <summary>An agent's self-onboarding started: pending, with the code the person will type. Never a key.</summary>
 public class RegistrationRequestedV1

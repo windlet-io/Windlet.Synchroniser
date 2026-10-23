@@ -68,11 +68,9 @@ public class PlatformTests
         Assert.That((Doc(Tenant).KeyHash, Doc(Tenant).KeyLabel, Doc(Tenant).KeyCreatedAt), Is.EqualTo(((string?)new string('a', 64), (string?)"", (DateTime?)T0.AddMinutes(1))),
             "a key from the account page has no label; it was issued when its command applied");
 
-        // ClaimRegistration is addressed to the REGISTRATION: its correlation rides on the account's stream; tenant-id names the account.
-        const string registration = "6f9d2b8c-1e4a-4c3b-9d7e-5a6b7c8d9e0f";
-        Send(new ApiKeyGeneratedV1 { Hash = new string('b', 64), KeyLabel = "Claude Desktop" }, registration, Tenant, T0.AddMinutes(2));
+        // A key claimed through a registration is recorded on the account's stream with the account's own correlation and tenant-id.
+        Send(new ApiKeyGeneratedV1 { Hash = new string('b', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(2));
         Assert.That((Doc(Tenant).KeyHash, Doc(Tenant).KeyLabel, Doc(Tenant).KeyCreatedAt), Is.EqualTo(((string?)new string('b', 64), (string?)"Claude Desktop", (DateTime?)T0.AddMinutes(2))));
-        Assert.That(Holds(registration), Is.False, "the claim's correlation is never a document of the account's");
     }
 
     [Test]
@@ -158,6 +156,19 @@ public class PlatformTests
         Assert.That(_log.Errors.Count(e => e.Contains("not projected over it")), Is.EqualTo(2));
     }
 
+    [Test]
+    public void A_message_id_used_again_keeps_the_first_message_and_the_same_message_again_changes_nothing()
+    {
+        Onboard();
+        Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "first" }, Tenant, at: T0.AddMinutes(1));
+        Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "first" }, Tenant, at: T0.AddMinutes(1));
+        Assert.That(_log.Errors.Count(e => e.Contains("reuses the id")), Is.Zero, "the same message again is a replay, not a fault");
+
+        Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "second" }, Tenant, at: T0.AddMinutes(2));
+        Assert.That((Doc("f-1").Message, Doc("f-1").CreatedAt), Is.EqualTo(((string?)"first", (DateTime?)T0.AddMinutes(1))));
+        Assert.That(_log.Errors.Count(e => e.Contains("reuses the id")), Is.EqualTo(1));
+    }
+
     // ── registrations ──
 
     [Test]
@@ -232,6 +243,12 @@ public class PlatformTests
         Assert.That(new[] { $"WindletAccounting-ManagingAccount-{Tenant}", "WindletAccounting-Registering-x", "WindletAccounting-Administering-y" }.All(Read), Is.True);
         Assert.That(new[] { $"Accounting-ManagingAccount-{Tenant}", $"SynionAccounting-ManagingIndividual-{Tenant}" }.Any(Read), Is.False,
             "DotQuant's account streams (category Accounting) and Sudio's are never read");
+    }
+
+    [Test]
+    public void An_image_started_without_an_environment_reads_no_testbed_settings()
+    {
+        Assert.That((Program.EnvironmentName(null), Program.EnvironmentName(" "), Program.EnvironmentName("dev")), Is.EqualTo(("Production", "Production", "dev")));
     }
 
     [Test]

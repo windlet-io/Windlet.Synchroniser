@@ -296,29 +296,12 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
 
             if (useHandlingFunctions)
             {
-                if (!HandlingFunctions.TryGetValue(evt.Event.EventType, out var handler))
+                if (!HandlingFunctions.ContainsKey(evt.Event.EventType))
                     return;
-
                 var metaDataAsJson = Encoding.UTF8.GetString(evt.Event.Metadata.ToArray());
                 if (string.IsNullOrWhiteSpace(metaDataAsJson))
                     return;
-
-                var dataJson = Encoding.UTF8.GetString(evt.Event.Data.ToArray());
-                using var dataDoc = JsonDocument.Parse(dataJson);
-                using var metaDataDoc = JsonDocument.Parse(metaDataAsJson);
-                var data = dataDoc.RootElement;
-                var metaData = metaDataDoc.RootElement;
-
-                if (_ignoreSources.Count != 0
-                && metaData.TryGetProperty("source", out var src)
-                && _ignoreSources.Contains(src.GetString()))
-                    return;
-
-                // A lane's throwaway account is not rebuilt by a catch-up: its history is skipped until its streams are deleted (TestAccounts).
-                // Skipped, not returned: its position still counts, so a resubscription never brings it back as live.
-                TestAccounts.Learn(evt.Event.EventType, data, metaData);
-                if (!TestAccounts.Skips(LiveProcessingStarted, evt.Event.Created, evt.Event.EventType, metaData))
-                    handler(data, metaData);
+                await FoldAsync(evt.Event.EventType, evt.Event.Created, Encoding.UTF8.GetString(evt.Event.Data.ToArray()), metaDataAsJson, _cts.Token);
             }
 
             Interlocked.Increment(ref _eventsProcessed); // progress counter for the catch-up heartbeat
@@ -338,6 +321,48 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
         {
             Logger.LogError(e, $"{CallingNamespace}.{evt.Event.EventType}|{e.GetBaseException().Message}");
             Errors += 1;
+        }
+    }
+
+    /// <summary>How long to wait before each new attempt at a fold that failed: a store that answers again within these is never a lost event.</summary>
+    internal TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
+
+    /// <summary>
+    /// One recorded event through its handler, as the subscription hands it over (data and metadata as stored): the event types
+    /// nobody folds and the ignored sources are skipped, a lane's throwaway account is skipped while catching up (TestAccounts),
+    /// and a fold that fails is tried again after each of <see cref="RetryDelays"/> before the failure is let through. A fold
+    /// reads what it folds onto and writes the whole document, so trying it again is the same fold. True when the handler ran.
+    /// </summary>
+    internal async Task<bool> FoldAsync(string eventType, DateTime recorded, string dataJson, string metaDataJson, CancellationToken cancellationToken = default)
+    {
+        if (!HandlingFunctions.TryGetValue(eventType, out var handler) || string.IsNullOrWhiteSpace(metaDataJson))
+            return false;
+        using var dataDoc = JsonDocument.Parse(dataJson);
+        using var metaDataDoc = JsonDocument.Parse(metaDataJson);
+        var data = dataDoc.RootElement;
+        var metaData = metaDataDoc.RootElement;
+
+        if (_ignoreSources.Count != 0 && metaData.TryGetProperty("source", out var src) && _ignoreSources.Contains(src.GetString() ?? string.Empty))
+            return false;
+
+        // A lane's throwaway account is not rebuilt by a catch-up: its history is skipped until its streams are deleted (TestAccounts).
+        // Skipped, not returned: its position still counts, so a resubscription never brings it back as live.
+        TestAccounts.Learn(eventType, data, metaData);
+        if (TestAccounts.Skips(LiveProcessingStarted, recorded, eventType, metaData))
+            return false;
+
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                handler(data, metaData);
+                return true;
+            }
+            catch (Exception e) when (attempt < RetryDelays.Length && !cancellationToken.IsCancellationRequested)
+            {
+                Logger.LogError("{Namespace}.{Event} failed ({Reason}); trying again in {Delay} s", CallingNamespace, eventType, e.GetBaseException().Message, RetryDelays[attempt].TotalSeconds);
+                await Task.Delay(RetryDelays[attempt], cancellationToken);
+            }
         }
     }
 

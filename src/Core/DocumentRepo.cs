@@ -203,7 +203,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         var exists = MyElasticClient.Indices.Exists(indexName);
         if (!exists.Exists)
         {
-            var create = MyElasticClient.Indices.Create(indexName);
+            var create = MyElasticClient.Indices.Create<T>(indexName, c => c.Mappings(Mappings));
             // Left unconfirmed when it could not be created: the next write asks again.
             if (!create.IsSuccess() && create.ElasticsearchServerError?.Error?.Type != "resource_already_exists_exception")
             {
@@ -212,6 +212,30 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             }
         }
         _knownIndices[indexName] = Environment.TickCount64;
+    }
+
+    /// <summary>
+    /// The mapping an index of <typeparamref name="T"/> is created with: every date, number and flag property mapped by its C#
+    /// type, and no date detection, so a string field is text (with its exact `.keyword`) whatever its first value looks like.
+    /// Left to dynamic mapping, the first value ever written decides a field's type for the whole index: a message that reads
+    /// "2026-10-23" would make the field a date, and every later message a document Elasticsearch refuses. A shared index
+    /// would spread that to every partition.
+    /// </summary>
+    public static void Mappings(Elastic.Clients.Elasticsearch.Mapping.TypeMappingDescriptor<T> mapping)
+    {
+        mapping.DateDetection(false).NumericDetection(false);
+        mapping.Properties(properties =>
+        {
+            foreach (var property in typeof(T).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                var name = char.ToLowerInvariant(property.Name[0]) + property.Name[1..];
+                if (type == typeof(DateTime) || type == typeof(DateTimeOffset)) properties.Date(name);
+                else if (type == typeof(double) || type == typeof(float) || type == typeof(decimal)) properties.DoubleNumber(name);
+                else if (type == typeof(int) || type == typeof(long) || type == typeof(short)) properties.LongNumber(name);
+                else if (type == typeof(bool)) properties.Boolean(name);
+            }
+        });
     }
 
     public void Dispose()
@@ -251,7 +275,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                     .Index(index)
                     .Id(StoredId(doc.Id, tenantId))
                     .Refresh(Elastic.Clients.Elasticsearch.Refresh.False));
-                CheckResponse(resp);
+                CheckResponse(resp, StoredId(doc.Id, tenantId));
                 // A copy still held from a flush that failed is older than this write, and is now superseded.
                 buffer.Docs.TryRemove(doc.Id, out _);
             }
@@ -309,7 +333,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                 var resp = MyElasticClient.Delete<T>(StoredId(id, tenantId), d => d.Index(indexName));
                 // Already absent is what a delete wants: a replayed archive must not fail the event.
                 if (!resp.IsValidResponse && resp.ApiCallDetails?.HttpStatusCode != 404)
-                    CheckResponse(resp);
+                    CheckResponse(resp, StoredId(id, tenantId));
                 buffer.Docs.TryRemove(id, out _);
             }
             return;
@@ -363,7 +387,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             {
                 var resp = MyElasticClient.Delete<T>(StoredId(id, tenantId), d => d.Index(index));
                 if (!resp.IsValidResponse && resp.ApiCallDetails?.HttpStatusCode != 404)
-                    throw new InvalidOperationException($"Could not remove {id} from {index}: {resp.DebugInformation}");
+                    throw new InvalidOperationException($"Could not remove {LogId(StoredId(id, tenantId))} from {index}: {Answer(resp)}");
             }
             if (buffer.Docs.TryGetValue(id, out var buffered) && buffered is not null && ResolveWriteIndex(buffered, tenantId) == index)
                 buffer.Docs.TryRemove(id, out _);
@@ -414,6 +438,8 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var response = MyElasticClient.Get<T>(StoredId(id, tenantId), g => g.Index(indexName));
             Timed(ref _gets, ref _getTicks, sw.ElapsedTicks);
+            if (!response.Found && response.ApiCallDetails?.HttpStatusCode != 404)
+                throw new InvalidOperationException($"Get of {LogId(StoredId(id, tenantId))} from {indexName} failed: {Answer(response)}");
             doc = response.Found ? response.Source : null;
             return doc is not null;
         }
@@ -480,7 +506,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             });
             Timed(ref _searches, ref _searchTicks, sw.ElapsedTicks);
             if (!response.IsSuccess() || response.Documents is null)
-                throw new InvalidOperationException($"Search on {indexName} failed: {response.DebugInformation}");
+                throw new InvalidOperationException($"Search on {indexName} failed: {Answer(response)}");
             // The query already leaves the buffered ids out; this keeps the answer right if it ever did not.
             found.AddRange(response.Documents.Where(d => !buffer.Docs.ContainsKey(d.Id)));
             return found;
@@ -692,12 +718,12 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
                     // Refused as it is (a mapping it cannot satisfy): retrying can never succeed, and holding it
                     // would hold the checkpoint with it for good. The live path skips such an event the same way.
                     outcome.RefusedIds.Add(write.Id);
-                    Logger.LogError("Elasticsearch refused document {Id} in index {Index} — dropped: {Reason}", write.StoredId, write.Index, reason);
+                    Logger.LogError("Elasticsearch refused document {Id} in index {Index} — dropped: {Reason}", LogId(write.StoredId), write.Index, reason);
                 }
                 else
                 {
                     outcome.Held.Add(write.Id);
-                    Logger.LogError("Bulk operation failed for document {Id} in index {Index}: {Reason}", write.StoredId, write.Index, reason);
+                    Logger.LogError("Bulk operation failed for document {Id} in index {Index}: {Reason}", LogId(write.StoredId), write.Index, reason);
                 }
             }
         }
@@ -757,12 +783,25 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             partitioned.Partition = GetKey(tenantId);
     }
 
-    private static void CheckResponse(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse response)
+    /// <summary>How a document's stored id may appear in a log line or an exception: as it is, unless a subclass says it is a secret.</summary>
+    protected virtual string LogId(string storedId) => storedId;
+
+    // A write Elasticsearch did not take fails the event, saying what Elasticsearch answered but never the request: its URL
+    // carries the stored id, which may be a secret (LogId).
+    private void CheckResponse(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse response, string storedId)
     {
         if (response == null || response.IsValidResponse is false)
-        {
-            throw new InvalidOperationException(response?.DebugInformation ?? "Elasticsearch operation failed.");
-        }
+            throw new InvalidOperationException($"Elasticsearch did not take {LogId(storedId)}: {Answer(response)}");
+    }
+
+    /// <summary>What Elasticsearch answered, without the request it answered (no URL, no body).</summary>
+    private static string Answer(Elastic.Transport.Products.Elasticsearch.ElasticsearchResponse? response)
+    {
+        if (response is null) return "no response";
+        var status = response.ApiCallDetails?.HttpStatusCode?.ToString() ?? "no status";
+        var error = response.ElasticsearchServerError?.Error;
+        var cause = error is not null ? $"{error.Type}: {error.Reason}" : response.ApiCallDetails?.OriginalException?.GetType().Name ?? "no error body";
+        return $"HTTP {status}, {cause}";
     }
 
     // The write buffer of one tenant. Null = a pending delete. Private: nothing outside this class reads or writes
@@ -787,11 +826,14 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         if (Shared)
         {
             var key = GetKey(tenantId);
+            // Writes are Refresh.False: what the partition got a moment ago is not searchable yet, and a delete by query only
+            // reaches what is.
+            MyElasticClient.Indices.Refresh(indexName);
             var response = MyElasticClient.DeleteByQuery<T>(indexName, d => d
                 .Refresh(true)
                 .Query(q => q.Term(t => t.Field(PartitionField).Value(key))));
             if (!response.IsValidResponse)
-                throw new InvalidOperationException($"Could not forget partition {key} in {indexName}: {response.DebugInformation}");
+                throw new InvalidOperationException($"Could not forget partition {key} in {indexName}: {Answer(response)}");
             Logger.LogInformation("Deleted {Count} document(s) of partition {Partition} from {Index}", response.Deleted, key, indexName);
             return;
         }

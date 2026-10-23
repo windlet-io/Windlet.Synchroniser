@@ -4,7 +4,7 @@ using Windlet.Synchroniser.Core;
 namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
-/// THE LANES' THROWAWAY ACCOUNTS (2026-10-21): a catch-up never rebuilds a test account's read models; live, or within the day, a lane's
+/// THE LANES' THROWAWAY ACCOUNTS: a catch-up never rebuilds a test account's read models; live, or within the day, a lane's
 /// account is folded.
 /// </summary>
 public class TestAccountsTests

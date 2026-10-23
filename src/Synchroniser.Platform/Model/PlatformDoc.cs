@@ -103,6 +103,8 @@ public class PlatformDoc : IPartitionedDocument
     public string? SupportAuthorId { get; set; }
 
     // ── Order (ordering account's partition, id = the order id): awaiting the market's events ──
+    /// <summary>The cloud the order went to (`windlet` for Windlet's own market), as every order view names it.</summary>
+    public string? Cloud { get; set; }
     /// <summary>The size from the menu the order names; the hardware never appears on an order.</summary>
     public string? Size { get; set; }
     /// <summary>queued | pulling | running | ended.</summary>

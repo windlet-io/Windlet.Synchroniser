@@ -142,9 +142,9 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     }
 
     /// <summary>
-    /// The account IS the partition: `tenant-id` when stamped (every Accounting command stamps it), else the stream key. The
-    /// `$correlationId` is only a fallback because it is the COMMAND's correlation: a key issued through an agent registration
-    /// (ClaimRegistration) lands on the account's stream with the registration's id as its correlation.
+    /// The account IS the partition: `tenant-id`, which every event on an account's stream carries (Accounting's mappers stamp
+    /// it, and a key claimed through a registration is recorded with the account's own `$correlationId` and `tenant-id`), else
+    /// the stream key, `$correlationId`.
     /// </summary>
     private static string AccountOf(EventContext ctx) => ctx.TenantId ?? Account(ctx.CorrelationId);
 
@@ -153,20 +153,25 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     // ── Support thread (ManagingAccount) ──
     // ONE DOCUMENT PER MESSAGE, id = the message id the client minted, in the account's partition. A client mints the id, so
     // one that names a document of another kind there (the account itself: its id is the stream's correlation) is refused,
-    // never written over it.
+    // never written over it. A message is written once: the same id again with the same words is the same message (a replay
+    // over the last start's index), and with other words a second message the thread keeps out, logged, rather than losing
+    // the first.
 
     private void PutMessage(JsonElement metadata, string docType, string messageId, string eventName, Action<PlatformDoc> fill)
     {
         var ctx = EventContext.From(metadata);
         var account = AccountOf(ctx);
         if (string.IsNullOrWhiteSpace(messageId)) { Logger.LogError("{Event} on account {Account} names no message id: not projected", eventName, account); return; }
-        if (_dataReader.TryGet(messageId, account, out var held) && held.DocType != docType)
-        {
-            Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", eventName, messageId, held.DocType, account);
-            return;
-        }
         var doc = new PlatformDoc { Id = messageId, DocType = docType, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = ctx.Applies, CreatedAt = ctx.Applies };
         fill(doc);
+        if (_dataReader.TryGet(messageId, account, out var held))
+        {
+            if (held.DocType != docType)
+                Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", eventName, messageId, held.DocType, account);
+            else if (held.Message != doc.Message)
+                Logger.LogError("{Event} {Id} on account {Account} reuses the id of an earlier message: the earlier one is kept", eventName, messageId, account);
+            return;
+        }
         Indexer.Index(doc, account);
     }
 

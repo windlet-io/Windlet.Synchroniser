@@ -30,6 +30,10 @@ public sealed class FakeElasticsearch : IDisposable
     public int? BulkStatus { get; set; }
     /// <summary>Inside a bulk, the operation on this document id answers this status and is not applied.</summary>
     public Dictionary<string, int> BulkItemStatus { get; } = new();
+    /// <summary>The next this many writes of one document (PUT or POST to _doc, a bulk) answer 503 and are not applied.</summary>
+    public int FailNextWrites { get; set; }
+    /// <summary>The body each index was created with, by index.</summary>
+    public Dictionary<string, JsonNode?> CreatedWith { get; } = new(StringComparer.Ordinal);
     /// <summary>"METHOD /path" of every request received, in order.</summary>
     public List<string> Requests { get; } = [];
     /// <summary>Requests the fake could not make sense of — its own shortcomings, never the code under test's.</summary>
@@ -123,6 +127,12 @@ public sealed class FakeElasticsearch : IDisposable
     {
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
 
+        var writes = (parts.Length >= 1 && parts[^1] == "_bulk") || (parts.Length == 3 && parts[1] == "_doc" && method is "PUT" or "POST");
+        if (writes && FailNextWrites > 0)
+        {
+            FailNextWrites--;
+            return Error(503, "unavailable_exception", "the fake failed this write as told");
+        }
         if (parts.Length >= 1 && parts[^1] == "_bulk")
             return Bulk(parts.Length == 2 ? parts[0] : null, body);
         if (parts.Length == 2 && parts[1] == "_refresh")
@@ -164,6 +174,7 @@ public sealed class FakeElasticsearch : IDisposable
                     if (_indices.ContainsKey(index))
                         return Error(400, "resource_already_exists_exception", $"index [{index}] already exists");
                     Docs(index);
+                    CreatedWith[index] = string.IsNullOrWhiteSpace(body) ? null : JsonNode.Parse(body);
                     return (200, Json(new { acknowledged = true, shards_acknowledged = true, index }));
                 case "DELETE":
                     return _indices.Remove(index) ? (200, Json(new { acknowledged = true })) : Error(404, "index_not_found_exception", $"no such index [{index}]");

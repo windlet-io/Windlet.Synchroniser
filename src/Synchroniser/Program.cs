@@ -31,9 +31,15 @@ public class Program
         app.Run();
     }
 
+    /// <summary>
+    /// The settings file the environment adds: the one named, else none but appsettings.json. The testbed's file (`dev`, its local
+    /// defaults) is read only when asked for (the launch profile asks), never by an image started without the variable.
+    /// </summary>
+    internal static string EnvironmentName(string? variable) => string.IsNullOrWhiteSpace(variable) ? "Production" : variable.Trim();
+
     private static IConfigurationRoot BuildConfig()
     {
-        var env = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "dev";
+        var env = EnvironmentName(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"));
         return new ConfigurationBuilder()
             .SetBasePath(Directory.GetCurrentDirectory())
             .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)

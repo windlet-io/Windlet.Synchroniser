@@ -23,8 +23,8 @@ projects and how to run it is [`README.md`](README.md). In short:
   partition)`; (3) a test in `Tests/PlatformTests.cs` through `Send(evt, correlationId, tenant)`, and in
   `Tests/CatchUpFoldTests.cs` when the fold reads what an earlier event wrote; (4) the README's doctype table and, when the
   API reads a new field, its "What Windlet.Api's data reader queries".
-- The account is the partition: `tenant-id`, else the stream's `$correlationId` (a claimed key lands on the account's
-  stream under the registration's correlation). What belongs to nobody yet is in `platform-001`. A fact for a document
+- The account is the partition: `tenant-id`, else the stream's `$correlationId` (both name the account on every event of
+  an account's stream, a claimed key's included). What belongs to nobody yet is in `platform-001`. A fact for a document
   never declared is logged and skipped; an event a query needs that no component raises is named in the README, never
   invented.
 - Every read a fold depends on goes through the store (`TryGet`, `Find`), the write buffer first: never `MyElasticClient`

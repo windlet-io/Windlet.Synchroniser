@@ -118,6 +118,73 @@ public class SharedIndexTests
     }
 
     [Test]
+    public void The_index_is_created_with_its_types_mapped_and_no_type_guessed_from_a_first_value()
+    {
+        using var repo = new NoteRepo(_es.Client, 0, _log);
+        repo.Index(N("x", "2026-10-23"), Alice);
+
+        var mappings = _es.CreatedWith[NotesIndex]!["mappings"]!;
+        Assert.That((mappings["date_detection"]?.GetValue<bool>(), mappings["numeric_detection"]?.GetValue<bool>()), Is.EqualTo(((bool?)false, (bool?)false)),
+            "a text that reads as a date must not make its field a date for every partition");
+    }
+
+    [Test]
+    public void The_platforms_documents_map_their_dates_and_numbers_by_their_types()
+    {
+        using var repo = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", 0, _log);
+        repo.Index(new Platform.Model.PlatformDoc { Id = "x", DocType = "Account" }, Alice);
+
+        var properties = _es.CreatedWith["windlet-platform"]!["mappings"]!["properties"]!;
+        Assert.That((properties["createdAt"]?["type"]?.GetValue<string>(), properties["pricePerSecond"]?["type"]?.GetValue<string>(), properties["attempt"]?["type"]?.GetValue<string>(), properties["message"]),
+            Is.EqualTo(((string?)"date", (string?)"double", (string?)"long", (System.Text.Json.Nodes.JsonNode?)null)),
+            "a price is a double from its first value on (a whole first price would map a long and cut every later one); a text is left to text and keyword");
+    }
+
+    [Test]
+    public void A_read_Elasticsearch_did_not_answer_fails_the_event_never_reads_as_absent()
+    {
+        using var repo = new NoteRepo(_es.Client, 0, _log);
+        repo.Index(N("x", "held"), Alice);
+        _es.Down = true;
+
+        Assert.That(() => repo.TryGet("x", Alice, out _), Throws.InvalidOperationException,
+            "a fold that read 'not there' would log a gap and drop the event, or make the document again from nothing");
+        _es.Down = false;
+        Assert.That(repo.TryGet("missing", Alice, out _), Is.False, "a document Elasticsearch says it does not hold is absent");
+    }
+
+    [Test]
+    public void A_registrations_device_code_never_reaches_a_log_line_or_an_exception_when_Elasticsearch_fails()
+    {
+        const string deviceCode = "DEVICE-CODE-123";
+        var platform = Platform.SynchroniserService.PlatformTenantId;
+        var registration = new Platform.Model.PlatformDoc { Id = deviceCode, DocType = "Registration" };
+
+        using (var live = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", 0, _log))
+        {
+            live.Index(new Platform.Model.PlatformDoc { Id = "warm", DocType = "Registration" }, platform);   // the index exists: the failure is the write's own
+            _es.FailNextWrites = 1;
+            var failure = Assert.Throws<InvalidOperationException>(() => live.Index(registration, platform))!;
+            Assert.That(failure.ToString(), Does.Not.Contain(deviceCode));
+        }
+
+        using (var buffered = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", Buffered, _log))
+        {
+            _es.BulkItemStatus[$"{platform}:{deviceCode}"] = 400;
+            buffered.Index(registration, platform);
+            buffered.FlushAllTenants();
+            _es.BulkItemStatus.Clear();
+            _es.BulkItemStatus[$"{platform}:{deviceCode}"] = 429;
+            buffered.Index(registration, platform);
+            buffered.FlushAllTenants();
+            _es.BulkItemStatus.Clear();
+        }
+
+        Assert.That(_log.Errors, Is.Not.Empty, "the failures were logged");
+        Assert.That(_log.ToString(), Does.Not.Contain(deviceCode));
+    }
+
+    [Test]
     public void A_document_that_cannot_carry_its_partition_cannot_share_an_index()
     {
         Assert.That(() => new UnpartitionedRepo(_es.Client), Throws.ArgumentException);
