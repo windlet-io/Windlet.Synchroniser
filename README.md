@@ -2,24 +2,29 @@
 
 The **projector** of Windlet, the platform of Amarcode-Studios that sells GPU workloads by the second
 (behavioralstate/spec#55): the one component that writes Windlet's read model. Commands go in through
-[Windlet.Api](../Windlet.Api); the components (today [Windlet.Accounting](../Windlet.Accounting)) append events to
+[Windlet.Api](../Windlet.Api); the components ([Windlet.Accounting](../Windlet.Accounting) and
+[Windlet.Market](../Windlet.Market)) append events to
 KurrentDB and nothing else; this service subscribes to `$all` filtered on the stream prefix `Windlet`, folds the events into
 ONE flat Elasticsearch document class in ONE index every account shares, and Windlet.Api's data reader answers the UI's and
 the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command.
 Right after a projection lands it tells the account's open pages what changed over a SignalR hub (`/synchub`, one group per
-account), so a page re-reads.
+account), so a page re-reads, and it tells the market's facts, as the account's events, on a RabbitMQ stream
+(`windlet-changes`, behavioralstate/spec#124) that Windlet.Api serves as the account's event stream.
 
 It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its presence
-leases, its agents' keys on the hub and its RabbitMQ change stream: the subscription, the store with its write buffer and
-flush-gated checkpoint, the doctype mechanism, the hub for the pages, the health endpoint and the tests of each are kept.
+leases and its agents' keys on the hub: the subscription, the store with its write buffer and flush-gated checkpoint, the
+doctype mechanism, the hub for the pages, the change stream, the health endpoint and the tests of each are kept.
 
 ```text
 KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServiceBase<PlatformDoc>) ──▶ windlet-platform
                                    │  position stream windlet-platform-position                 one index, every account:
                                    │                                                           _id {partition}:{id}, partition, docType
                                    ├─ the API's data reader reads by id and by search, held to a partition
-                                   └─▶ IPublishService.PublishToTenant ──▶ WindletHub /synchub group {account} ──▶ Windlet.Ui
-                                       AccountChanged · RegistrationChanged · SupportMessageChanged   (ids + status + event name, never data)
+                                   ├─▶ IPublishService.PublishToTenant ──▶ WindletHub /synchub group {account} ──▶ Windlet.Ui
+                                   │   AccountChanged · RegistrationChanged · SupportMessageChanged · OrderChanged · NodeChanged
+                                   │   (ids + status + event name, never data)
+                                   └─▶ IChangeStream ──▶ RabbitMQ stream windlet-changes ──▶ Windlet.Api's /events/stream
+                                       the market's facts as CloudEvents, one message per account that reads it
 ```
 
 ## The hub: what the UI is told
@@ -46,8 +51,10 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
+| `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's | queued, placed, a stop asked, pulling, started, ended |
+| `NodeChanged` (`node` id, `state`) | the operator | registered, key replaced or revoked, readings, up, lost |
 
-Orders, workloads and nodes will tell their own messages when their events exist. Settings: `AllowedOrigins` (the site's
+Settings: `AllowedOrigins` (the site's
 pages: `https://windlet.io`, `https://www.windlet.io`; the dev server on the testbed), `HankoIssuer`, `HankoAudience`
 (comma-separated, any one accepted) and `HankoJwksEndpoint`, from the environment; no Hanko issuer = no session is accepted
 and nobody joins anything.
@@ -78,37 +85,37 @@ cross-account read (a node's workloads, below) is a term query on the same index
 | `AdminRegistration` | `platform-001`, the registration id | `AdminRegistrationRequestedV1`, `…ApprovedV1`, `…DeniedV1`, `…ClaimedV1` | the admin lane, when the API has one |
 | `Administrator` | `platform-001`, the administrator's id | `AdminKeyIssuedV1` (born with the first key), `AdminKeyRevokedV1` | the admin lane's key gate |
 | `Feedback`, `SupportReply` | the account, the message id | `FeedbackSubmittedV1`, `SupportReplyPostedV1`, `SupportReplyPostedV2` (one document per message, written once: an id naming a document of another kind, or an earlier message with other words, is refused and logged) | the support thread, when the API serves it |
-| `Order` | the ordering account, the order id | **no event yet** (below) | get-orders, get-workloads, get-usage, get-node's workloads |
-| `Node` | the operator's account, the node id | **no event yet** (below) | get-nodes, get-node, the node keys on get-account, the node's key gate |
+| `Order` | the ordering account, the order id | Windlet.Market's `WindletMarket-Ordering-<order>`: `JobQueuedV1` (queued: size, image, args, deadline, floors, price, currency, sender), `JobPlacedV1` (node id, name, its account, device), `JobStoppingV1` (`stoppingSince`), `NodeFactReportedV1` (the node's own fact: ImagePulling → pulling, JobStarted → running with `startedAt` and `job`, JobFinished/JobFailed/JobStopped → ended), `JobFailedV1` and `JobStoppedV1` (the market's end: no node in time, its node lost → outcome lost, a stop never confirmed) | get-orders, get-workloads, get-usage, get-node's workloads |
+| `Node` | the operator's account, the node id | Windlet.Market's `WindletMarket-Hosting-<node>`: `NodeRegisteredV1` (name, `keyHash`, `keyCreatedAt`), `NodeKeyReplacedV1`, `NodeKeyRevokedV1`, `NodeReadingsReportedV1` (driver, `devicesJson`, `observedAt`), `NodeStateChangedV1` (registered, up, lost) | get-nodes, get-node, the node keys on get-account, the node's key gate, get-menu's offer |
 
-`Order` and `Node` are in the model (`Model/PlatformDoc.cs`) with the fields the queries read, so the API's reader and the
-component that will raise their events have one shape to meet; nothing writes them until the events exist. Usage is not a
-document: get-usage is computed at read time from the orders, as the API's in-memory platform computes it now; the cap
-will be on the `Account` once an event sets it.
+Usage is not a document: get-usage is computed at read time from the orders. The cap will be on the `Account` once an event
+sets it.
+
+## The change stream: what the account's event stream carries
+
+Every fact of the market that a person, an agent or a node reads is appended, live only, to the RabbitMQ stream
+`windlet-changes` (24 h, 512 MiB, 16 MiB segments, declared by writer and reader alike), one message per account that
+reads it: body `{tenantId, event}` with the CloudEvent (source `io.windlet.platform`, `correlationid` the order, `time` the
+event's), header `x-stream-filter-value` the account. Windlet.Api reads it filtered to the account and serves the stream
+offset as the event's id. `JobQueued`, `JobPlaced`, `JobStopping`, `JobFailed`, `JobStopped` and `NodeStateChanged` are the
+market's; a node's own facts are re-told verbatim with the order's correlation. A placement, a stop and the market's end of
+an order are addressed to the node (`windletnode` = its id); when the node is another account's, the ordering account's copy
+is not addressed and a copy kept to the node (`windletaudience: node`) goes on the node's account. Not written when
+`BUS_LINK` is empty; held in memory (10 000 at most) and retried while the broker is away. A replay after a restart tells
+nothing: what the market decided while this service was down is in the index, never on the stream.
 
 ## What the queries need that no event carries yet
 
-The set is a best guess while the UI is built beside it; none of these is invented here.
+1. **The spending cap**: an event that sets the account's cap; until then `capAmount` is null and the API uses its default.
+2. **An organisation's people**: only its owner (`ownerId`) is known; members come with spec#123's `Collaborating` events.
 
-1. **Nodes**: registered (name, the node key's hash, when), its key revoked, its state changed (registered → up → lost, the
-   driver, the devices as reported). The readings themselves are not events: a reading that changes no state appends
-   nothing, so the state change and the device set it reports are the facts; how recent a reading is stays the API's.
-2. **Orders**: queued (size, the receipt's price per second and currency, the deadline), placed (node id, node name,
-   device, attempt), pulling, started (best-peer's job id), and ended as finished, failed, stopped or lost (outcome,
-   reason); the stop asked (`JobStopping`). The API's stream already names them (`JobQueued`, `JobPlaced`, `ImagePulling`,
-   `ImagePulled`, `JobStarted`, `JobFinished`, `JobFailed`, `JobStopped`, `JobStopping`); no component appends them to
-   the store yet.
-3. **The spending cap**: an event that sets the account's cap; until then `capAmount` is null and the API uses its default.
-4. **An organisation's people**: only its owner (`ownerId`) is known; members come with spec#123's `Collaborating` events.
-
-A key's `last_used_at` is not an event and never will be (it would append on every call); the API keeps it or leaves it out.
+A key's `last_used_at` is not an event and never will be (it would append on every call); the API leaves it out.
 
 ## What Windlet.Api's data reader queries
 
-Windlet.Api reads the accounts, their keys and the agents' registrations from this index (`IAccountStore`, its
-`DataReader.Elastic/ElasticAccountStore`); its market (orders, nodes) is still in its own memory until spec#127, and the
-rows marked so are what its reader will query then. Every search is filtered on `partition.keyword` and
-`docType.keyword` unless said otherwise:
+Windlet.Api reads the accounts, their keys and the agents' registrations (`IAccountStore`, its
+`DataReader.Elastic/ElasticAccountStore`) and the orders and nodes (`IMarketStore`, its `ElasticMarketStore`) from this
+index. Every search is filtered on `docType.keyword`, and on `partition.keyword` unless said otherwise:
 
 | The API needs | It reads |
 |---|---|
@@ -116,12 +123,13 @@ rows marked so are what its reader will query then. Every search is filtered on 
 | `TryFindTenantByApiKeyHashAsync(hash)`: the tenants root, the token endpoint's settle | a search across partitions: `docType` Account, `keyHash.keyword` = hash, no `closedAt`; the answer is the one `partition` the hits name (none, or more than one: no answer), confirmed by a GET of that Account |
 | `TryGetRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` Registration; its `connection` and `credentialLifetime` are the token answer's name and the key's lifetime |
 | `TryGetPendingRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` Registration, `userCode.keyword` = the normalised code (or, for an 8-symbol one, its `XXXX-XXXX` form), `status.keyword` pending (expired is derived from `expiresAt`) |
-| a node's key (spec#127) | `docType` Node, `keyHash.keyword` = hash in the tenant's partition; for the tenants root, the same search across partitions, the answer the Node's `partition` |
-| get-orders (`phase`, `limit`), get-workloads (spec#127) | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
-| get-usage (spec#127) | the tenant's orders: those with a `startedAt` for the jobs and `spent` (to `endedAt`, or now while live; `outcome` lost = end inferred), and the live ones for `held` (what is left of `deadlineSeconds` at `pricePerSecond`, the whole deadline for one not started yet); the cap: the Account's `capAmount`/`capCurrency` when set, else the API's default (today `Fake.CapAmount` and the menu's currency) |
-| get-nodes (spec#127) | `docType` Node in the tenant's partition |
-| get-node (spec#127) | the Node by `name.keyword` in the tenant's partition, then its workloads: `docType` Order, `nodeId.keyword` = the node's id, **across partitions** (like the key searches, not held to one; the holder is the order's `partition`, shown opaque to another account) |
-| get-menu | not a projection: the menu is the API's configuration |
+| a node's key | a search across partitions: `docType` Node, `keyHash.keyword` = hash; the one hit confirmed by a GET of `{partition}:{id}` (the search lags a refresh), the account its `partition` |
+| an order, by id (run-job's duplicate check, stop-job, a node's facts) | a search across partitions: `docType` Order, `id.keyword` = the id; the ordering account is its `partition` |
+| get-orders (`phase`, `limit`), get-workloads | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
+| get-usage | the tenant's orders (up to 10 000): those with a `startedAt` for the jobs and `spent` (to `endedAt`, or now while live; `outcome` lost = end inferred), and the live ones for `held` (what is left of `deadlineSeconds` at `pricePerSecond`, the whole deadline for one not started yet); the cap: the Account's `capAmount`/`capCurrency` when set, else the API's `SpendingCapAmount` and the menu's currency |
+| get-nodes | `docType` Node in the tenant's partition |
+| get-node | the Node by `name.keyword` in the tenant's partition, then its workloads: `docType` Order, `nodeId.keyword` = the node's id, **across partitions** (the holder is the order's `partition`, shown opaque to another account) |
+| get-menu | the menu is the API's configuration; whether a size is offered and available now is read from the Nodes holding a `keyHash` and the live Orders with a `nodeId`, across partitions |
 
 Every order view also returns `cloud` (the Order's `cloud`, `windlet` for Windlet's own market). Field names are camelCase
 as the client maps them; a string is matched exactly on its `.keyword` sub-field.
@@ -135,8 +143,8 @@ dotnet test Windlet.Synchroniser.slnx
 cd Synchroniser && dotnet run     # http://localhost:5185/synchub, GET /health (ASPNETCORE_URLS overrides)
 ```
 
-`appsettings.json` + `appsettings.dev.json` (environment `dev`, which the launch profile sets): a local KurrentDB on `:2113`
-and Elasticsearch on `:9200` with the testbed's well-known local defaults. Without `ASPNETCORE_ENVIRONMENT` (an image) only
+`appsettings.json` + `appsettings.dev.json` (environment `dev`, which the launch profile sets): a local KurrentDB on `:2113`,
+Elasticsearch on `:9200` and RabbitMQ on `:5672` (`BUS_LINK`, the change stream) with the testbed's well-known local defaults. Without `ASPNETCORE_ENVIRONMENT` (an image) only
 `appsettings.json` and the environment are read, under the same names; no secret is ever committed. `CatchUpFrom` is 0: every start replays `$all` from the beginning over the index the last
 start left (1 resumes from the position stream, 2 starts live).
 

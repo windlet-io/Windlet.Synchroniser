@@ -27,6 +27,9 @@ public class Settings
     /// <summary>0 = replay from the start on EVERY start (rebuild the read model: the store is the truth, the index is disposable), 1 = from the saved position, 2 = from the live end.</summary>
     public int CatchUpFrom { get; set; } = 0;
 
+    /// <summary>The broker the change stream (`windlet-changes`, behavioralstate/spec#124) is appended to: amqp://... Empty = no stream.</summary>
+    public string BUS_LINK { get; set; } = string.Empty;
+
     /// <summary>Comma-separated browser origins allowed to open the SignalR hub (/synchub): the site's pages.</summary>
     public string AllowedOrigins { get; set; } = "https://windlet.io,https://www.windlet.io";
 

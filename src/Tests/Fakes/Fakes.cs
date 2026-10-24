@@ -67,3 +67,16 @@ public static class Events
 
     public static SyncroniserParams<T> Params<T>(IMultiTenantIndexer<T> indexer, string ns) where T : class => new(new object(), indexer, new object(), new object(), ns, 1);
 }
+
+/// <summary>What the projection appended to the account streams, in order: (account, CloudEvent).</summary>
+public class FakeChangeStream : IChangeStream
+{
+    public List<(string TenantId, System.Text.Json.Nodes.JsonObject Envelope)> Appended { get; } = [];
+    /// <summary>Runs on every append: a test reads there what had happened by then.</summary>
+    public Action<string, System.Text.Json.Nodes.JsonObject>? OnAppend { get; set; }
+    public void Append(string tenantId, System.Text.Json.Nodes.JsonObject envelope)
+    {
+        OnAppend?.Invoke(tenantId, envelope);
+        Appended.Add((tenantId, envelope));
+    }
+}

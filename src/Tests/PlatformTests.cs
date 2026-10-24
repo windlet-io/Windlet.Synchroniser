@@ -345,7 +345,7 @@ public class PlatformTests
     {
         var properties = typeof(ChangeMessage).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ChangeMessage)))
             .SelectMany(t => t.GetProperties().Select(p => p.Name)).Distinct().OrderBy(n => n);
-        Assert.That(properties, Is.EqualTo(new[] { "Applies", "Author", "Event", "MessageId", "Status", "TenantId" }));
+        Assert.That(properties, Is.EqualTo(new[] { "Applies", "Author", "Event", "MessageId", "Node", "OrderId", "Phase", "State", "Status", "TenantId" }));
     }
 
     // ── the streams read ──

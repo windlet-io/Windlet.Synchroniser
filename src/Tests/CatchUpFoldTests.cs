@@ -124,6 +124,34 @@ public class CatchUpFoldTests(Store store)
     [TestCase(Arrival.Live)]
     [TestCase(Arrival.CaughtUpInOneFlush)]
     [TestCase(Arrival.CaughtUpWithAFlushInTheMiddle)]
+    public void An_order_placed_on_a_node_and_told_by_it_folds_onto_what_the_history_made_however_it_arrives(Arrival arrival)
+    {
+        const string order = "5b0c6a7e-1f2d-4c3b-9a8e-7d6c5b4a3f21";
+        const string node = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
+        using var p = Projection(live: arrival == Arrival.Live);
+
+        p.Send(new Contracts.Events.Market.NodeRegisteredV1 { TenantId = Other, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, node, Other, T0);
+        p.Send(new Contracts.Events.Market.JobQueuedV1 { TenantId = Tenant, Size = "gpu-24g", Image = "i", Args = ["a"], MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, order, Tenant, T0);
+        if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
+            Assert.That(p.Repo.FlushAllTenants(), Is.True);
+        p.Send(new Contracts.Events.Market.NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(1) }, node, Other, T0.AddSeconds(1));
+        p.Send(new Contracts.Events.Market.JobPlacedV1 { NodeId = node, Node = "lab-a", NodeTenantId = Other, Device = "gpu-0", PlacedAt = T0.AddSeconds(2) }, order, Tenant, T0.AddSeconds(2));
+        p.Send(new Contracts.Events.Market.NodeFactReportedV1 { NodeId = node, FactId = "f-1", FactType = "JobStarted", Fact = "{\"type\":\"JobStarted\",\"data\":{\"job\":\"j\"}}", ReportedAt = T0.AddSeconds(3) }, order, Tenant, T0.AddSeconds(3));
+        p.Send(new Contracts.Events.Market.JobFailedV1 { Reason = SynchroniserService.NodeLostReason, EndedAt = T0.AddSeconds(4) }, order, Tenant, T0.AddSeconds(4));
+        if (arrival != Arrival.Live)
+            p.Repo.WithNoDelay();
+
+        var stored = Stored(order);
+        Assert.That(stored, Is.Not.Null);
+        Assert.That((stored!.DocType, stored.NodeId, stored.NodeTenantId, stored.Job, stored.StartedAt, stored.Phase, stored.Outcome),
+            Is.EqualTo((DocTypes.Order, (string?)node, (string?)Other, (string?)"j", (DateTime?)T0.AddSeconds(3), (string?)"ended", (string?)"lost")));
+        Assert.That(Stored(node, Other)!.State, Is.EqualTo("up"));
+    }
+
+
+    [TestCase(Arrival.Live)]
+    [TestCase(Arrival.CaughtUpInOneFlush)]
+    [TestCase(Arrival.CaughtUpWithAFlushInTheMiddle)]
     public void An_agents_registration_and_the_key_it_claims_fold_onto_what_the_history_made_however_it_arrives(Arrival arrival)
     {
         using var p = Projection(live: arrival == Arrival.Live);

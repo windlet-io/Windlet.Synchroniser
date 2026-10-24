@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Windlet.Synchroniser.Contracts.Events.Accounting;
+using Market = Windlet.Synchroniser.Contracts.Events.Market;
 using Windlet.Synchroniser.Core;
 using Windlet.Synchroniser.Platform.Model;
 
@@ -19,18 +20,20 @@ namespace Windlet.Synchroniser.Platform;
 /// command. THE RULE: a fold that changed a document tells the owning account's SignalR group what changed (ids, a status, the
 /// event's name; never data, never a secret), once the document has landed; the base tells nothing while catching up.
 /// </summary>
-public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
+public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
 {
     /// <summary>Documents that belong to nobody yet (a pending registration, an administrator) live in the platform's own partition.</summary>
     public const string PlatformTenantId = "platform-001";
 
     private readonly IPlatformDataReader _dataReader;
     private readonly IPublishService _publisherService;
+    private readonly IChangeStream _changes;
 
-    public SynchroniserService(IPlatformDataReader dataReader, IPublishService publisherService, SyncroniserParams<PlatformDoc> p, ILogger logger) : base(p, logger)
+    public SynchroniserService(IPlatformDataReader dataReader, IPublishService publisherService, SyncroniserParams<PlatformDoc> p, ILogger logger, IChangeStream? changes = null) : base(p, logger)
     {
         _dataReader = dataReader;
         _publisherService = publisherService;
+        _changes = changes ?? NoChangeStream.Instance;
     }
 
     protected override Dictionary<string, Action<JsonElement, JsonElement>> CreateHandlers() => new()
@@ -97,6 +100,18 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(AdminRegistrationClaimedV1), (d, m) => FoldRegistration<AdminRegistrationClaimedV1>(d, m, DocTypes.AdminRegistration, (doc, e) => { doc.Status = "claimed"; doc.AdminId = e.AdminId; doc.ClaimedAt = e.ClaimedAt; }, e => e.ClaimedAt) },
         { nameof(AdminKeyIssuedV1), HandleAdminKeyIssuedV1 },
         { nameof(AdminKeyRevokedV1), HandleAdminKeyRevokedV1 },
+        // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
+        { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
+        { nameof(Market.JobPlacedV1), HandleJobPlacedV1 },
+        { nameof(Market.JobStoppingV1), HandleJobStoppingV1 },
+        { nameof(Market.NodeFactReportedV1), HandleNodeFactReportedV1 },
+        { nameof(Market.JobFailedV1), HandleJobFailedV1 },
+        { nameof(Market.JobStoppedV1), HandleJobStoppedV1 },
+        { nameof(Market.NodeRegisteredV1), HandleNodeRegisteredV1 },
+        { nameof(Market.NodeKeyReplacedV1), HandleNodeKeyReplacedV1 },
+        { nameof(Market.NodeKeyRevokedV1), HandleNodeKeyRevokedV1 },
+        { nameof(Market.NodeReadingsReportedV1), HandleNodeReadingsReportedV1 },
+        { nameof(Market.NodeStateChangedV1), HandleNodeStateChangedV1 },
     };
 
     // ── Account (ManagingAccount, id = the account id, its own partition) ──

@@ -1,0 +1,290 @@
+using System.Text.Json.Nodes;
+using Windlet.Synchroniser.Contracts.Events.Market;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform;
+using Windlet.Synchroniser.Platform.Model;
+using Windlet.Synchroniser.Tests.Fakes;
+
+namespace Windlet.Synchroniser.Tests;
+
+/// <summary>
+/// Windlet.Market's orders and nodes: each folded onto its document in its account's partition, its page told on the hub, and
+/// the fact told on the account's events stream as BEST's CloudEvent, addressed to the node that must act on it.
+/// </summary>
+public class MarketTests
+{
+    private const string Orderer = "acct-ada";
+    private const string Host = "acct-host";
+    private const string OrderId = "5b0c6a7e-1f2d-4c3b-9a8e-7d6c5b4a3f21";
+    private const string NodeId = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
+    private static readonly DateTime T0 = new(2026, 10, 24, 9, 0, 0, DateTimeKind.Utc);
+
+    private FakePlatformStore _store = null!;
+    private RecordingLogger _log = null!;
+    private FakePublisher _hub = null!;
+    private FakeChangeStream _stream = null!;
+    private SynchroniserService _sut = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _store = new FakePlatformStore();
+        _log = new RecordingLogger();
+        _hub = new FakePublisher();
+        _stream = new FakeChangeStream();
+        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
+        _sut.StartLiveProcessing();
+    }
+
+    private void Send(object evt, string correlationId, string tenant, DateTime? at = null)
+    {
+        var (data, meta) = Events.Of(evt, correlationId, tenant, at ?? T0);
+        _sut.ProcessEventAppeared(evt.GetType().Name, data, meta);
+    }
+
+    private PlatformDoc Order => _store[OrderId, Orderer];
+    private PlatformDoc Node(string partition = Host) => _store[NodeId, partition];
+    private List<(string TenantId, JsonObject Envelope)> Told(string type) => _stream.Appended.Where(a => a.Envelope["type"]!.GetValue<string>() == type).ToList();
+
+    private void Queue() => Send(new JobQueuedV1
+    {
+        TenantId = Orderer, Size = "gpu-24g", Image = "ghcr.io/example/train:1.2", Args = ["--epochs", "3"], DeadlineSeconds = 600, MemoryBytes = 25769803776,
+        ComputeApi = "cuda", ComputeVersion = "12.4", PricePerSecond = 0.0004, Currency = "EUR", SenderId = Orderer, SenderKind = "agent", QueuedAt = T0
+    }, OrderId, Orderer);
+
+    private void Place(string nodeTenant = Host) =>
+        Send(new JobPlacedV1 { NodeId = NodeId, Node = "lab-a", NodeTenantId = nodeTenant, Device = "gpu-0", PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+
+    private void Fact(string type, string id, JsonObject? data = null, DateTime? at = null)
+    {
+        var fact = new JsonObject { ["specversion"] = "1.0", ["id"] = id, ["source"] = "best-peer/lab-a", ["type"] = type, ["data"] = data ?? new JsonObject { ["job"] = "job-7", ["peer"] = "lab-a" } };
+        Send(new NodeFactReportedV1 { NodeId = NodeId, FactId = id, FactType = type, Fact = fact.ToJsonString(), ReportedAt = at ?? T0.AddSeconds(5) }, OrderId, Orderer, at ?? T0.AddSeconds(5));
+    }
+
+    // ── an order ──
+
+    [Test]
+    public void An_order_is_folded_in_the_ordering_accounts_partition_with_its_receipt_and_told_as_JobQueued()
+    {
+        Queue();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.DocType, Order.TenantId, Order.Phase, Order.Size, Order.Cloud, Order.Attempt), Is.EqualTo((DocTypes.Order, (string?)Orderer, (string?)"queued", (string?)"gpu-24g", (string?)"windlet", (int?)1)));
+            Assert.That((Order.PricePerSecond, Order.Currency, Order.DeadlineSeconds, Order.QueuedAt), Is.EqualTo(((double?)0.0004, (string?)"EUR", (int?)600, (DateTime?)T0)));
+            Assert.That((Order.Image, Order.ArgsJson, Order.MemoryBytes, Order.ComputeApi, Order.SenderKind), Is.EqualTo(((string?)"ghcr.io/example/train:1.2", (string?)"[\"--epochs\",\"3\"]", (long?)25769803776, (string?)"cuda", (string?)"agent")));
+        });
+        var (tenant, queued) = Told("JobQueued").Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(tenant, Is.EqualTo(Orderer));
+            Assert.That(queued["source"]!.GetValue<string>(), Is.EqualTo("io.windlet.platform"));
+            Assert.That(queued["correlationid"]!.GetValue<string>(), Is.EqualTo(OrderId));
+            Assert.That(queued["id"], Is.Null, "the stream's offset is its id");
+            Assert.That(queued["data"]!["receipt"]!["price_per_second"]!.GetValue<double>(), Is.EqualTo(0.0004));
+            Assert.That(queued["windletnode"], Is.Null);
+        });
+        Assert.That(_hub.Told.Single().Message, Is.TypeOf<OrderChanged>());
+    }
+
+    [Test]
+    public void Every_fact_reaches_the_stream_only_once_its_document_is_searchable_where_the_API_reads_it_by_a_search()
+    {
+        var searchableWhenTold = new List<(string Type, string[] Searchable)>();
+        _stream.OnAppend = (_, envelope) => searchableWhenTold.Add((envelope["type"]!.GetValue<string>(), _store.MadeSearchable.ToArray()));
+        Queue();
+        Place();
+        Fact("JobStarted", "f-1");
+        Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host, T0);
+        _store.MadeSearchable.Clear();
+        Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
+
+        Assert.That(searchableWhenTold.Select(t => t.Type), Is.EqualTo(new[] { "JobQueued", "JobPlaced", "JobPlaced", "JobStarted", "NodeStateChanged" }));
+        Assert.That(searchableWhenTold.Take(4).All(t => t.Searchable.Contains(Orderer)), Is.True, "a node that hears JobPlaced finds its order placed");
+        Assert.That(searchableWhenTold.Last().Searchable, Does.Contain(Host), "the node's state, searchable before it is told");
+    }
+
+    [Test]
+    public void A_placement_on_the_accounts_own_node_is_addressed_to_it_on_the_accounts_stream_with_what_to_run()
+    {
+        Queue();
+        Place(nodeTenant: Orderer);
+
+        Assert.That((Order.NodeId, Order.NodeName, Order.NodeTenantId, Order.Device, Order.PlacedAt), Is.EqualTo(((string?)NodeId, (string?)"lab-a", (string?)Orderer, (string?)"gpu-0", (DateTime?)T0.AddSeconds(2))));
+        var (tenant, placed) = Told("JobPlaced").Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(tenant, Is.EqualTo(Orderer));
+            Assert.That(placed["windletnode"]!.GetValue<string>(), Is.EqualTo(NodeId));
+            Assert.That(placed["windletaudience"], Is.Null);
+            var data = placed["data"]!;
+            Assert.That((data["order"]!.GetValue<string>(), data["peer"]!.GetValue<string>(), data["device"]!.GetValue<string>(), data["image"]!.GetValue<string>()),
+                Is.EqualTo((OrderId, "lab-a", "gpu-0", "ghcr.io/example/train:1.2")));
+            Assert.That(data["args"]!.AsArray().Select(a => a!.GetValue<string>()), Is.EqualTo(new[] { "--epochs", "3" }));
+            Assert.That((data["memory_bytes"]!.GetValue<long>(), data["deadline_seconds"]!.GetValue<int>()), Is.EqualTo((25769803776L, 600)));
+        });
+    }
+
+    [Test]
+    public void A_placement_on_another_accounts_node_is_told_to_the_orderer_unaddressed_and_to_the_node_alone_on_its_account()
+    {
+        Queue();
+        Place();
+
+        var placed = Told("JobPlaced");
+        Assert.That(placed.Select(p => p.TenantId), Is.EqualTo(new[] { Orderer, Host }));
+        Assert.Multiple(() =>
+        {
+            Assert.That(placed[0].Envelope["windletnode"], Is.Null, "the orderer's stream never addresses another account's node");
+            Assert.That(placed[1].Envelope["windletnode"]!.GetValue<string>(), Is.EqualTo(NodeId));
+            Assert.That(placed[1].Envelope["windletaudience"]!.GetValue<string>(), Is.EqualTo("node"), "kept to the node's credential: the host's person and agent never read the order");
+        });
+        Assert.That(_hub.Told.Where(t => t.Message is OrderChanged).Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Orderer, Host }), "the operator's get-node lists it");
+    }
+
+    [Test]
+    public void The_nodes_facts_move_the_order_and_are_retold_verbatim_under_the_orders_correlation()
+    {
+        Queue();
+        Place(nodeTenant: Orderer);
+        Fact("ImagePulling", "f-1", at: T0.AddSeconds(3));
+        Assert.That(Order.Phase, Is.EqualTo("pulling"));
+        Fact("JobStarted", "f-2", at: T0.AddSeconds(5));
+        Assert.That((Order.Phase, Order.StartedAt, Order.Job), Is.EqualTo(((string?)"running", (DateTime?)T0.AddSeconds(5), (string?)"job-7")));
+        Fact("JobFinished", "f-3", new JsonObject { ["job"] = "job-7", ["exit_code"] = 0 }, T0.AddSeconds(65));
+        Assert.That((Order.Phase, Order.Outcome, Order.EndedAt), Is.EqualTo(((string?)"ended", (string?)"finished", (DateTime?)T0.AddSeconds(65))));
+
+        var (tenant, started) = Told("JobStarted").Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(tenant, Is.EqualTo(Orderer));
+            Assert.That(started["source"]!.GetValue<string>(), Is.EqualTo("best-peer/lab-a"), "the node's own source");
+            Assert.That(started["correlationid"]!.GetValue<string>(), Is.EqualTo(OrderId));
+            Assert.That(started["id"], Is.Null, "the node's id gives way to the stream's offset");
+            Assert.That(started["windletnode"]!.GetValue<string>(), Is.EqualTo(NodeId), "the account's own node reads its own facts back");
+        });
+        Assert.That(Told("JobFinished").Single().Envelope["data"]!["exit_code"]!.GetValue<int>(), Is.EqualTo(0));
+    }
+
+    [Test]
+    public void A_fact_of_a_node_of_another_account_is_retold_on_the_orderers_stream_unaddressed()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-2");
+        var started = Told("JobStarted").Single();
+        Assert.That((started.TenantId, started.Envelope["windletnode"]), Is.EqualTo((Orderer, (JsonNode?)null)));
+    }
+
+    [Test]
+    public void An_order_whose_node_was_lost_ends_lost_and_the_node_hears_its_end()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-2");
+        Send(new JobFailedV1 { Reason = SynchroniserService.NodeLostReason, EndedAt = T0.AddMinutes(3) }, OrderId, Orderer, T0.AddMinutes(3));
+
+        Assert.That((Order.Phase, Order.Outcome, Order.Reason), Is.EqualTo(((string?)"ended", (string?)"lost", (string?)SynchroniserService.NodeLostReason)));
+        Assert.That(Told("JobFailed").Select(f => f.TenantId), Is.EqualTo(new[] { Orderer, Host }));
+        Assert.That(Told("JobFailed")[0].Envelope["data"]!["reason"]!.GetValue<string>(), Is.EqualTo(SynchroniserService.NodeLostReason));
+    }
+
+    [Test]
+    public void An_order_no_node_took_fails_with_its_reason_and_tells_no_node()
+    {
+        Queue();
+        Send(new JobFailedV1 { Reason = "no node could take it before its deadline", EndedAt = T0.AddMinutes(10) }, OrderId, Orderer, T0.AddMinutes(10));
+        Assert.That((Order.Outcome, Order.Reason, Order.EndedAt), Is.EqualTo(((string?)"failed", (string?)"no node could take it before its deadline", (DateTime?)T0.AddMinutes(10))));
+        Assert.That(Told("JobFailed").Select(f => f.TenantId), Is.EqualTo(new[] { Orderer }));
+    }
+
+    [Test]
+    public void A_stop_asks_the_node_and_the_markets_JobStopped_ends_the_order()
+    {
+        Queue();
+        Place(nodeTenant: Orderer);
+        Send(new JobStoppingV1 { Reason = "stopped by its client", AskedAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Assert.That(Order.StoppingSince, Is.EqualTo(T0.AddSeconds(30)));
+        Assert.That(Told("JobStopping").Single().Envelope["windletnode"]!.GetValue<string>(), Is.EqualTo(NodeId));
+
+        Send(new JobStoppedV1 { Reason = "stopped by its client; the node did not confirm in time", EndedAt = T0.AddSeconds(61) }, OrderId, Orderer, T0.AddSeconds(61));
+        Assert.That((Order.Outcome, Order.Reason), Is.EqualTo(((string?)"stopped", (string?)"stopped by its client; the node did not confirm in time")));
+    }
+
+    [Test]
+    public void A_fact_about_an_order_never_taken_is_logged_and_folds_nothing()
+    {
+        Place();
+        Assert.That(_store.OfType(DocTypes.Order), Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
+        Assert.That(_log.Errors, Has.Some.Contains("JobPlacedV1"));
+    }
+
+    // ── a node ──
+
+    [Test]
+    public void A_node_is_folded_in_its_operators_partition_with_its_keys_hash_and_comes_up_with_its_readings()
+    {
+        Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host);
+        Assert.That((Node().DocType, Node().Name, Node().State, Node().KeyHash, Node().RegisteredAt, Node().DevicesJson),
+            Is.EqualTo((DocTypes.Node, (string?)"lab-a", (string?)"registered", (string?)new string('a', 64), (DateTime?)T0, (string?)"[]")));
+
+        Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
+        Send(new NodeReadingsReportedV1 { Driver = "560.35", Devices = "[{\"id\":\"gpu-0\"}]", ObservedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
+        Assert.That((Node().State, Node().Driver, Node().DevicesJson, Node().ObservedAt), Is.EqualTo(((string?)"up", (string?)"560.35", (string?)"[{\"id\":\"gpu-0\"}]", (DateTime?)T0.AddSeconds(10))));
+
+        var (tenant, changed) = Told("NodeStateChanged").Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(tenant, Is.EqualTo(Host));
+            Assert.That(changed["correlationid"]!.GetValue<string>(), Is.EqualTo(NodeId), "the node reads its own state by its id");
+            Assert.That((changed["data"]!["node"]!.GetValue<string>(), changed["data"]!["state"]!.GetValue<string>()), Is.EqualTo(("lab-a", "up")));
+        });
+        Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.State), Is.EqualTo(new[] { "registered", "up", "up" }));
+    }
+
+    [Test]
+    public void A_nodes_key_replaced_then_revoked_leaves_it_with_none()
+    {
+        Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host);
+        Send(new NodeKeyReplacedV1 { KeyHash = new string('b', 64), ReplacedAt = T0.AddMinutes(1) }, NodeId, Host, T0.AddMinutes(1));
+        Assert.That((Node().KeyHash, Node().KeyCreatedAt), Is.EqualTo(((string?)new string('b', 64), (DateTime?)T0.AddMinutes(1))));
+        Send(new NodeKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, NodeId, Host, T0.AddMinutes(2));
+        Assert.That((Node().KeyHash, Node().KeyRevokedAt), Is.EqualTo(((string?)null, (DateTime?)T0.AddMinutes(2))));
+    }
+
+    [Test]
+    public void A_node_lost_is_told_on_its_operators_stream()
+    {
+        Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host);
+        Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
+        Send(new NodeStateChangedV1 { State = "lost", ChangedAt = T0.AddMinutes(5) }, NodeId, Host, T0.AddMinutes(5));
+        Assert.That((Node().State, Node().ObservedAt), Is.EqualTo(((string?)"lost", (DateTime?)T0.AddSeconds(10))), "last heard stays when it was last heard");
+        Assert.That(Told("NodeStateChanged").Select(t => t.Envelope["data"]!["state"]!.GetValue<string>()), Is.EqualTo(new[] { "up", "lost" }));
+    }
+
+    // ── a replay ──
+
+    [Test]
+    public void A_replay_folds_the_same_documents_and_tells_nothing_on_the_stream_or_the_hub()
+    {
+        var store = new FakePlatformStore();
+        var hub = new FakePublisher();
+        var stream = new FakeChangeStream();
+        var catchingUp = new SynchroniserService(store, hub, Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
+        void Replay(object evt, string correlationId, string tenant, DateTime at)
+        {
+            var (data, meta) = Events.Of(evt, correlationId, tenant, at);
+            catchingUp.ProcessEventAppeared(evt.GetType().Name, data, meta);
+        }
+
+        Replay(new JobQueuedV1 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer, T0);
+        Replay(new JobPlacedV1 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", PlacedAt = T0 }, OrderId, Orderer, T0);
+        Replay(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host, T0);
+        Replay(new NodeStateChangedV1 { State = "up", ChangedAt = T0 }, NodeId, Host, T0);
+
+        Assert.That((store[OrderId, Orderer].NodeId, store[NodeId, Host].State), Is.EqualTo(((string?)NodeId, (string?)"up")));
+        Assert.That(stream.Appended, Is.Empty, "every start replays the whole history: a stream told then would tell it all again");
+        Assert.That(hub.Told.All(t => !t.Live), Is.True);
+    }
+}

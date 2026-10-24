@@ -1,0 +1,316 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform.Model;
+using Market = Windlet.Synchroniser.Contracts.Events.Market;
+
+namespace Windlet.Synchroniser.Platform;
+
+/// <summary>
+/// Windlet.Market's orders and nodes, folded onto their documents and TOLD twice: the account's SignalR group hears what moved
+/// (ids, a phase or a state, the event's name), and the account's events stream (<see cref="IChangeStream"/>,
+/// behavioralstate/spec#124) carries the fact itself as BEST's CloudEvent of its own type. A fact a node must act on (its
+/// placement, a stop, the end of what it runs) is addressed to it: by the CloudEvents extension <c>windletnode</c> (the node's
+/// id) on the ordering account's stream when the node is that account's own, else told a second time on the node's account,
+/// kept to the node's credential (<c>windletaudience: node</c>), so the node's account never reads another account's order.
+/// </summary>
+public partial class SynchroniserService
+{
+    /// <summary>The source of every fact the platform tells itself; a node's own facts keep the node's source.</summary>
+    public const string EventSource = "io.windlet.platform";
+    public const string NodeAttribute = "windletnode";
+    public const string AudienceAttribute = "windletaudience";
+
+    /// <summary>The market's reason when the node that ran an order was lost (Windlet.Market's MarketClock.NodeLost): the order's outcome is lost.</summary>
+    public const string NodeLostReason = "the node that ran it was lost";
+
+    // ── Order (Ordering, the ordering account's partition, id = the order id) ──
+
+    private void HandleJobQueuedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<Market.JobQueuedV1>();
+        var account = ctx.TenantId ?? Account(e.TenantId);
+        if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
+        {
+            Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", nameof(Market.JobQueuedV1), ctx.CorrelationId, held.DocType, account);
+            return;
+        }
+        var at = At(e.QueuedAt, ctx);
+        var doc = new PlatformDoc
+        {
+            Id = ctx.CorrelationId, DocType = DocTypes.Order, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
+            Cloud = "windlet", Size = e.Size, Phase = OrderPhases.Queued, Attempt = 1, DeadlineSeconds = e.DeadlineSeconds, PricePerSecond = e.PricePerSecond,
+            Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
+            ComputeVersion = Text(e.ComputeVersion), SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind)
+        };
+        Indexer.Index(doc, account);
+        TellOrder(doc, nameof(Market.JobQueuedV1));
+        TellAccountStream(doc, "JobQueued", new JsonObject
+        {
+            ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["size"] = doc.Size, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
+            ["attempt"] = doc.Attempt, ["receipt"] = Receipt(doc)
+        }, at, toNode: false);
+    }
+
+    private void HandleJobPlacedV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.JobPlacedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.PlacedAt, ctx);
+            doc.NodeId = e.NodeId; doc.NodeName = e.Node; doc.NodeTenantId = Account(e.NodeTenantId); doc.Device = e.Device; doc.PlacedAt = at;
+            return ("JobPlaced", new JsonObject
+            {
+                ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["device"] = doc.Device, ["image"] = doc.Image,
+                ["args"] = JsonNode.Parse(doc.ArgsJson ?? "[]"), ["memory_bytes"] = doc.MemoryBytes, ["size"] = doc.Size,
+                ["deadline_seconds"] = doc.DeadlineSeconds, ["receipt"] = Receipt(doc)
+            }, at);
+        });
+
+    private void HandleJobStoppingV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.JobStoppingV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.AskedAt, ctx);
+            doc.StoppingSince = at;
+            return ("JobStopping", new JsonObject { ["job"] = doc.Job ?? doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["reason"] = e.Reason }, at);
+        });
+
+    private void HandleJobFailedV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.JobFailedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.EndedAt, ctx);
+            End(doc, e.Reason == NodeLostReason ? OrderOutcomes.Lost : OrderOutcomes.Failed, e.Reason, at);
+            return ("JobFailed", Ended(doc), at);
+        });
+
+    private void HandleJobStoppedV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.JobStoppedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.EndedAt, ctx);
+            End(doc, OrderOutcomes.Stopped, e.Reason, at);
+            return ("JobStopped", Ended(doc), at);
+        });
+
+    /// <summary>
+    /// A fact the node told, re-told verbatim on the ordering account's stream under the order's correlation (its id becomes the
+    /// stream's), addressed to the node when it reads that stream. What it says of the order is timed by the platform's clock.
+    /// </summary>
+    private void HandleNodeFactReportedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.NodeFactReportedV1), out var doc)) return;
+        var e = data.ToEvent<Market.NodeFactReportedV1>();
+        var at = At(e.ReportedAt, ctx);
+        JsonObject? fact = null;
+        try { fact = JsonNode.Parse(e.Fact) as JsonObject; } catch (JsonException) { }
+        if (fact is null) Logger.LogError("{Event} {FactId} on order {Order} is not a CloudEvent object: the order is folded, nothing is re-told", nameof(Market.NodeFactReportedV1), e.FactId, doc.Id);
+        var factData = fact?["data"] as JsonObject;
+        if (doc.Phase != OrderPhases.Ended)
+            switch (e.FactType)
+            {
+                case "ImagePulling" when doc.Phase == OrderPhases.Queued:
+                    doc.Phase = OrderPhases.Pulling;
+                    break;
+                case "JobStarted":
+                    doc.Phase = OrderPhases.Running;
+                    doc.StartedAt ??= at;
+                    doc.Job = Text(factData, "job") ?? doc.Id;
+                    break;
+                case "JobFinished":
+                    End(doc, OrderOutcomes.Finished, null, at);
+                    break;
+                case "JobFailed":
+                    End(doc, OrderOutcomes.Failed, Text(factData, "reason"), at);
+                    break;
+                case "JobStopped":
+                    End(doc, OrderOutcomes.Stopped, Text(factData, "reason") ?? "stopped by its client", at);
+                    break;
+            }
+        doc.Applies = at;
+        Indexer.Index(doc, account);
+        TellOrder(doc, nameof(Market.NodeFactReportedV1));
+        if (fact is null || !LiveProcessingStarted) return;
+        var envelope = (JsonObject)fact.DeepClone();
+        envelope.Remove("id");
+        envelope.Remove(AudienceAttribute);
+        envelope.Remove(NodeAttribute);
+        envelope["specversion"] = "1.0";
+        envelope["correlationid"] = doc.Id;
+        envelope["time"] ??= at.ToString("O");
+        if (doc.NodeId is { } node && doc.NodeTenantId == doc.TenantId) envelope[NodeAttribute] = node;
+        _changes.Append(account, envelope);
+    }
+
+    /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
+    private void FoldOrder<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, (string Type, JsonObject Data, DateTime At)> apply)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, typeof(TEvent).Name, out var doc)) return;
+        var (type, told, at) = apply(doc, data.ToEvent<TEvent>(), ctx);
+        doc.Applies = at;
+        Indexer.Index(doc, account);
+        TellOrder(doc, typeof(TEvent).Name);
+        TellAccountStream(doc, type, told, at, toNode: true);
+    }
+
+    private static void End(PlatformDoc doc, string outcome, string? reason, DateTime at)
+    {
+        if (doc.Phase == OrderPhases.Ended) return;
+        doc.Phase = OrderPhases.Ended;
+        doc.Outcome = outcome;
+        doc.Reason = Text(reason);
+        doc.EndedAt = at;
+    }
+
+    private static JsonObject Ended(PlatformDoc doc)
+    {
+        var told = new JsonObject { ["job"] = doc.Job ?? doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName };
+        if (doc.Reason is { } reason) told["reason"] = reason;
+        return told;
+    }
+
+    private static JsonObject Receipt(PlatformDoc doc) => new() { ["size"] = doc.Size, ["price_per_second"] = doc.PricePerSecond, ["currency"] = doc.Currency };
+
+    /// <summary>The ordering account's pages hear the order moved; so do the pages of the node's operator, whose get-node lists it.</summary>
+    private void TellOrder(PlatformDoc doc, string eventName)
+    {
+        var account = doc.TenantId!;
+        // The API reads an order by a search, which lags a write by a refresh: searchable before anyone is told, so a node that
+        // hears JobPlaced and reports at once finds its order placed, and a reader told it ended reads it ended.
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _publisherService.PublishToTenant(account, new OrderChanged { TenantId = account, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
+        if (doc.NodeTenantId is { Length: > 0 } operatorAccount && operatorAccount != account)
+            _publisherService.PublishToTenant(operatorAccount, new OrderChanged { TenantId = operatorAccount, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
+    }
+
+    /// <summary>
+    /// One of the platform's own facts on the ordering account's stream; with <paramref name="toNode"/>, addressed to the node the
+    /// order is placed on: by its id there when the node is that account's own, else in a copy on the node's account kept to it.
+    /// </summary>
+    private void TellAccountStream(PlatformDoc order, string type, JsonObject data, DateTime at, bool toNode)
+    {
+        if (!LiveProcessingStarted) return;
+        var node = toNode ? order.NodeId : null;
+        var sameAccount = node is not null && order.NodeTenantId == order.TenantId;
+        _changes.Append(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false));
+        if (node is not null && !sameAccount && order.NodeTenantId is { Length: > 0 } nodeAccount)
+            _changes.Append(nodeAccount, Envelope(type, (JsonObject)data.DeepClone(), order.Id, at, node, nodeOnly: true));
+    }
+
+    private static JsonObject Envelope(string type, JsonObject data, string correlationId, DateTime at, string? node, bool nodeOnly)
+    {
+        var envelope = new JsonObject
+        {
+            ["specversion"] = "1.0", ["source"] = EventSource, ["type"] = type, ["datacontenttype"] = "application/json", ["time"] = at.ToString("O"),
+            ["correlationid"] = correlationId, ["data"] = data
+        };
+        if (node is not null) envelope[NodeAttribute] = node;
+        if (nodeOnly) envelope[AudienceAttribute] = "node";
+        return envelope;
+    }
+
+    // ── Node (Hosting, the operator's partition, id = the node's id) ──
+
+    private void HandleNodeRegisteredV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<Market.NodeRegisteredV1>();
+        var account = ctx.TenantId ?? Account(e.TenantId);
+        if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Node)
+        {
+            Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", nameof(Market.NodeRegisteredV1), ctx.CorrelationId, held.DocType, account);
+            return;
+        }
+        var at = At(e.RegisteredAt, ctx);
+        var doc = new PlatformDoc
+        {
+            Id = ctx.CorrelationId, DocType = DocTypes.Node, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
+            Name = e.Name, State = NodeStates.Registered, KeyHash = e.KeyHash, KeyLabel = e.Name, KeyCreatedAt = at, RegisteredAt = at, DevicesJson = "[]"
+        };
+        Indexer.Index(doc, account);
+        TellNode(doc, nameof(Market.NodeRegisteredV1));
+    }
+
+    private void HandleNodeKeyReplacedV1(JsonElement data, JsonElement metadata) =>
+        FoldNode<Market.NodeKeyReplacedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            doc.KeyHash = e.KeyHash; doc.KeyCreatedAt = At(e.ReplacedAt, ctx); doc.KeyRevokedAt = null;
+            return doc.KeyCreatedAt.Value;
+        });
+
+    private void HandleNodeKeyRevokedV1(JsonElement data, JsonElement metadata) =>
+        FoldNode<Market.NodeKeyRevokedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            doc.KeyHash = null; doc.KeyCreatedAt = null; doc.KeyRevokedAt = At(e.RevokedAt, ctx);
+            return doc.KeyRevokedAt.Value;
+        });
+
+    private void HandleNodeReadingsReportedV1(JsonElement data, JsonElement metadata) =>
+        FoldNode<Market.NodeReadingsReportedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.ObservedAt, ctx);
+            doc.Driver = Text(e.Driver) ?? doc.Driver; doc.DevicesJson = e.Devices; doc.ObservedAt = at;
+            return at;
+        });
+
+    /// <summary>Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state.</summary>
+    private void HandleNodeStateChangedV1(JsonElement data, JsonElement metadata)
+    {
+        var doc = FoldNode<Market.NodeStateChangedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.ChangedAt, ctx);
+            doc.State = e.State;
+            if (e.State == NodeStates.Up) doc.ObservedAt = at;
+            return at;
+        });
+        if (doc is not null && LiveProcessingStarted)
+            _changes.Append(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false));
+    }
+
+    /// <summary>The node's document with the fact folded on, landed and told; null when there is none to fold onto.</summary>
+    private PlatformDoc? FoldNode<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, DateTime> apply)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Node, typeof(TEvent).Name, out var doc)) return null;
+        doc.Applies = apply(doc, data.ToEvent<TEvent>(), ctx);
+        Indexer.Index(doc, account);
+        TellNode(doc, typeof(TEvent).Name);
+        return doc;
+    }
+
+    private void TellNode(PlatformDoc doc, string eventName)
+    {
+        // A node's key and its state are read by a search too: searchable before the key is answered or the state told.
+        if (LiveProcessingStarted) Indexer.WaitForIndex(doc.TenantId);
+        _publisherService.PublishToTenant(doc.TenantId!, new NodeChanged { TenantId = doc.TenantId!, Node = doc.Name ?? string.Empty, State = doc.State ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
+    }
+
+    private static string? Text(JsonObject? o, string name) => o?[name] is JsonValue v && v.TryGetValue<string>(out var s) && s.Trim().Length > 0 ? s.Trim() : null;
+}
+
+/// <summary>The phases an order goes through, as Windlet.Market's Ordering names them and the API serves them.</summary>
+public static class OrderPhases
+{
+    public const string Queued = "queued";
+    public const string Pulling = "pulling";
+    public const string Running = "running";
+    public const string Ended = "ended";
+}
+
+public static class OrderOutcomes
+{
+    public const string Finished = "finished";
+    public const string Failed = "failed";
+    public const string Stopped = "stopped";
+    public const string Lost = "lost";
+}
+
+public static class NodeStates
+{
+    public const string Registered = "registered";
+    public const string Up = "up";
+    public const string Lost = "lost";
+}

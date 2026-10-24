@@ -31,6 +31,9 @@ public class Program
         builder.Services.AddSignalR();
         builder.Services.AddSingleton<IOrganisationOwners, ElasticOrganisationOwners>();
         builder.Services.AddSingleton<IPublishService, SignalRPublishService>();
+        builder.Services.AddSingleton<RabbitChangeStream>();
+        builder.Services.AddSingleton<IChangeStream>(p => p.GetRequiredService<RabbitChangeStream>());
+        builder.Services.AddHostedService(p => p.GetRequiredService<RabbitChangeStream>());
         builder.Services.AddSingleton<WorkerGrpc>();
         builder.Services.AddHostedService(p => p.GetRequiredService<WorkerGrpc>());
 

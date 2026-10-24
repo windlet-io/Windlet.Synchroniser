@@ -35,3 +35,17 @@ public class SupportMessageChanged : ChangeMessage
     public string MessageId { get; set; } = string.Empty;
     public string Author { get; set; } = string.Empty;
 }
+
+/// <summary>One of the account's orders moved (queued, placed, a fact of its node, ended). The page re-reads get-orders or get-workloads; a node's operator, get-node.</summary>
+public class OrderChanged : ChangeMessage
+{
+    public string OrderId { get; set; } = string.Empty;
+    public string Phase { get; set; } = string.Empty;
+}
+
+/// <summary>One of the account's nodes changed (registered, its key replaced or revoked, its readings, up or lost). The page re-reads get-nodes. By name: the node's id is the platform's.</summary>
+public class NodeChanged : ChangeMessage
+{
+    public string Node { get; set; } = string.Empty;
+    public string State { get; set; } = string.Empty;
+}

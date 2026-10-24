@@ -19,13 +19,12 @@ public static class DocTypes
     public const string SupportReply = "SupportReply";
     /// <summary>
     /// One order by size (get-orders, get-workloads, get-usage, a node's workloads): id = the order id, in the ORDERING account's
-    /// partition. No component raises the market's events yet: the fields below say what the queries read, and the folds come
-    /// with the events (README, "What the queries need that no event carries yet").
+    /// partition, folded from Windlet.Market's Ordering stream.
     /// </summary>
     public const string Order = "Order";
     /// <summary>
-    /// One node an operator registered (get-nodes, get-node, the node's key on get-account): id = the node's id, in the
-    /// operator's partition. No component raises its events yet, as for Order.
+    /// One node an operator registered (get-nodes, get-node, the node's key on get-account and on the node's door): id = the
+    /// node's id, in the operator's partition, folded from Windlet.Market's Hosting stream.
     /// </summary>
     public const string Node = "Node";
 }
@@ -61,7 +60,7 @@ public class PlatformDoc : IPartitionedDocument
     // ── Account (DocType Account, id = the account id) ──
     /// <summary>individual | organisation.</summary>
     public string? Kind { get; set; }
-    /// <summary>Organisation: its name.</summary>
+    /// <summary>Organisation: its name. Node: the name its operator registered it by, unique in the account.</summary>
     public string? Name { get; set; }
     /// <summary>Organisation: the person who created it, its owner (their own account id).</summary>
     public string? OwnerId { get; set; }
@@ -106,7 +105,7 @@ public class PlatformDoc : IPartitionedDocument
     public string? SupportAuthorEmail { get; set; }
     public string? SupportAuthorId { get; set; }
 
-    // ── Order (ordering account's partition, id = the order id): awaiting the market's events ──
+    // ── Order (ordering account's partition, id = the order id) ──
     /// <summary>The cloud the order went to (`windlet` for Windlet's own market), as every order view names it.</summary>
     public string? Cloud { get; set; }
     /// <summary>The size from the menu the order names; the hardware never appears on an order.</summary>
@@ -132,13 +131,27 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>The node's name and the device, for the node's operator only (get-node's workloads); never on the ordering account's view.</summary>
     public string? NodeName { get; set; }
     public string? Device { get; set; }
+    /// <summary>The account of the node it was placed on: the ordering account's own, or another's (whose operator sees it on get-node, the holder opaque).</summary>
+    public string? NodeTenantId { get; set; }
+    /// <summary>What it runs: the image and its arguments (a JSON array of strings, flat), told to the node it is placed on.</summary>
+    public string? Image { get; set; }
+    public string? ArgsJson { get; set; }
+    /// <summary>The floors from the size, fixed when it was taken: the device memory and the compute API and version.</summary>
+    public long? MemoryBytes { get; set; }
+    public string? ComputeApi { get; set; }
+    public string? ComputeVersion { get; set; }
+    /// <summary>Who placed it, as the edge read the credential (person, agent, system).</summary>
+    public string? SenderId { get; set; }
+    public string? SenderKind { get; set; }
+    /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>
+    public DateTime? StoppingSince { get; set; }
 
-    // ── Node (operator's partition, id = the node id): awaiting its events ──
+    // ── Node (operator's partition, id = the node id) ──
     /// <summary>registered (never heard yet) | up (readings recent) | lost (silent past the bound).</summary>
     public string? State { get; set; }
     public string? Driver { get; set; }
     public DateTime? RegisteredAt { get; set; }
-    /// <summary>When the node's state last changed as a fact; the readings themselves are not events (README).</summary>
+    /// <summary>When the node was last heard as a fact: its readings as recorded (on a change, else once a bound), or its coming up.</summary>
     public DateTime? ObservedAt { get; set; }
     /// <summary>The devices as the node last reported them: best-peer's get-hardware-state devices, a JSON array (flat).</summary>
     public string? DevicesJson { get; set; }
