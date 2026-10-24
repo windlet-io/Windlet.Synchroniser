@@ -107,10 +107,11 @@ is not addressed and a copy kept to the node (`windletaudience: node`) goes on t
 The stream has its own checkpoint, the position stream `windlet-changes-position`: the store's position of the last event
 whose messages the broker confirmed. The replay every start makes offers each fact again, and the stream tells those after
 the checkpoint, so what the market decided while this service was down reaches the stream once it is back, in order, and
-nothing at or before the checkpoint is told twice. A message's id (`MessageId`) is made from the event's position, so one
+nothing at or before the checkpoint is told twice. A fact the replay tells is told once its partition is flushed and
+searchable, as a live one is. A message's id (`MessageId`) is made from the event's position, so one
 told again (a crash between the broker's confirmation and the saved checkpoint, a publish retried) carries the same id. An
-event dropped from a full queue stops the checkpoint there; once the broker holds what waited, the service stops, and its
-next start tells again from there.
+event dropped from a full queue, and every event after it, stops the checkpoint there; once the broker holds what waited,
+the service stops, and its next start tells them again from there, in order.
 
 ## What the queries need that no event carries yet
 

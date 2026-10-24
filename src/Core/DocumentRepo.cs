@@ -895,6 +895,18 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         public readonly ConcurrentDictionary<string, T?> Docs = new();
     }
 
+    public void FlushPartition(string? tenantId)
+    {
+        try
+        {
+            Flush(GetKey(tenantId));
+        }
+        catch (Exception e)
+        {
+            Logger.LogError(e, "{Index}: flush of {Tenant} failed: {Reason}", IndexName, tenantId, e.GetBaseException().Message);
+        }
+    }
+
     public void WaitForIndex(string? tenantId)
     {
         var indexName = GetIndexName(tenantId);

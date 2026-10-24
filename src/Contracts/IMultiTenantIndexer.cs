@@ -14,6 +14,8 @@ public interface IMultiTenantIndexer<T> where T : class
     void DeleteIndex(string tenantId);
     /// <summary>Makes what was written to a tenant's partition searchable now (writes do not wait for Elasticsearch's refresh).</summary>
     void WaitForIndex(string? tenantId);
+    /// <summary>Writes what a tenant's partition holds in the write buffer (a catch-up buffers its writes) to Elasticsearch now; what it does not take stays buffered.</summary>
+    void FlushPartition(string? tenantId);
 
     void WithNoDelay();
 }

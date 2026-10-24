@@ -10,8 +10,9 @@ namespace Windlet.Synchroniser.Core;
 /// resubscription) is not told again; one after it is queued, replay or live, so a restart tells on from where telling stopped.
 /// A message's id is made from the event's position, so one told again after a crash (between the broker's confirmation and
 /// the saved checkpoint) carries the same id.
-/// The queue holds <see cref="Held"/> events at most: one more is dropped and the checkpoint stops there, so the next start tells
-/// it again; <see cref="Confirmed"/> says when the queue has drained after a drop, the moment for the host to restart.
+/// The queue holds <see cref="Held"/> events at most: one more is dropped, and so is every event after it, and the checkpoint
+/// stops there, so the next start tells them again in order; <see cref="Confirmed"/> says when the queue has drained after a
+/// drop, the moment for the host to restart.
 /// </summary>
 public sealed class ChangeQueue(IPositionRepository checkpoint, int held = ChangeQueue.DefaultHeld)
 {
@@ -46,6 +47,16 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
     }
     private Position? _saved;
 
+    /// <summary>Whether an event recorded at <paramref name="at"/> would be queued now (it is after what was told, and nothing was dropped).</summary>
+    public bool Tells(Position? at)
+    {
+        lock (_lock)
+        {
+            Read();
+            return !_dropped && !(at is { } position && _told is { } told && position <= told);
+        }
+    }
+
     public Offered Offer(Position? at, IReadOnlyList<AccountEvent> messages)
     {
         if (messages.Count == 0) return Offered.Nothing;
@@ -53,6 +64,9 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
         {
             Read();
             if (at is { } position && _told is { } told && position <= told) return Offered.AlreadyTold;
+            // After a drop nothing more is queued: an event told after the dropped one would put the stream out of order, and the
+            // next start tells them all again from the checkpoint.
+            if (_dropped) return Offered.Dropped;
             var ids = messages.Select((m, i) => (m, at is { } p ? $"{p.CommitPosition}-{p.PreparePosition}-{i}" : Guid.NewGuid().ToString())).ToList();
             if (!_pending.Writer.TryWrite(new Item(at, ids)))
             {

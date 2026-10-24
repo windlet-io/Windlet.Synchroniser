@@ -27,6 +27,8 @@ public class InMemoryStore<T> : IMultiTenantIndexer<T>, IMultiTenantDataReader<T
     public void WithNoDelay() { }
     public List<string> MadeSearchable { get; } = [];
     public void WaitForIndex(string? tenantId) => MadeSearchable.Add(tenantId ?? "-");
+    public List<string> Flushed { get; } = [];
+    public void FlushPartition(string? tenantId) => Flushed.Add(tenantId ?? "-");
 
     public bool TryGet(string id, [NotNullWhen(true)] out T? doc) => TryGet(id, null, out doc);
     public bool TryGet(string id, string? tenantId, [NotNullWhen(true)] out T? doc) => Docs.TryGetValue(Key(tenantId, id), out doc);
@@ -75,6 +77,9 @@ public class FakeChangeStream : IChangeStream
     public List<KurrentDB.Client.Position?> Positions { get; } = [];
     /// <summary>Runs on every append: a test reads there what had happened by then.</summary>
     public Action<string, System.Text.Json.Nodes.JsonObject>? OnAppend { get; set; }
+    /// <summary>What <see cref="Tells"/> answers: by default every event is past the checkpoint.</summary>
+    public bool TellsAll { get; set; } = true;
+    public bool Tells(KurrentDB.Client.Position? at) => TellsAll;
     public void Append(KurrentDB.Client.Position? at, IReadOnlyList<AccountEvent> messages)
     {
         Positions.Add(at);

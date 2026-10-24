@@ -71,10 +71,17 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
     public void Append(Position? at, IReadOnlyList<AccountEvent> messages)
     {
         if (_queue is null) return;
-        if (_queue.Offer(at, messages.Where(m => !string.IsNullOrWhiteSpace(m.TenantId)).ToList()) == ChangeQueue.Offered.Dropped)
-            _logger.LogError("Change stream: {Held} events are waiting for the broker; a {Type} was dropped, and is told again once this host restarts",
+        if (_queue.Offer(at, messages.Where(m => !string.IsNullOrWhiteSpace(m.TenantId)).ToList()) == ChangeQueue.Offered.Dropped && !_dropping)
+        {
+            _dropping = true;
+            _logger.LogError("Change stream: {Held} events are waiting for the broker; a {Type} and every event after it are dropped, and told again once this host restarts",
                 _queue.Held, messages[0].Envelope["type"]?.ToString());
+        }
     }
+
+    private bool _dropping;
+
+    public bool Tells(Position? at) => _queue?.Tells(at) ?? false;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {

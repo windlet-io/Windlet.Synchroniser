@@ -147,7 +147,7 @@ public partial class SynchroniserService
             envelope["source"] = NodeSource;
             if (envelope["data"] is JsonObject told) Opaque(told);
         }
-        _changes.Append(Recorded, [new AccountEvent(account, envelope)]);
+        TellStream(account, [new AccountEvent(account, envelope)]);
     }
 
     /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
@@ -209,6 +209,21 @@ public partial class SynchroniserService
         List<AccountEvent> told = [new(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false))];
         if (nodeCopy is not null)
             told.Add(new(order.NodeTenantId!, Envelope(type, nodeCopy, order.Id, at, node, nodeOnly: true)));
+        TellStream(order.TenantId!, told);
+    }
+
+    /// <summary>
+    /// What one event tells on the change stream, in one append. Live, the document was made searchable before the hub heard it; a
+    /// replay tells a fact past the stream's checkpoint (decided while this host was down) only once its partition is flushed and
+    /// searchable too, so a node that hears it and reads its order at once finds it.
+    /// </summary>
+    private void TellStream(string partition, IReadOnlyList<AccountEvent> told)
+    {
+        if (!LiveProcessingStarted && _changes.Tells(Recorded))
+        {
+            Indexer.FlushPartition(partition);
+            Indexer.WaitForIndex(partition);
+        }
         _changes.Append(Recorded, told);
     }
 
@@ -286,7 +301,7 @@ public partial class SynchroniserService
             return at;
         });
         if (doc is not null)
-            _changes.Append(Recorded, [new AccountEvent(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false))]);
+            TellStream(doc.TenantId!, [new AccountEvent(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false))]);
     }
 
     /// <summary>The node's document with the fact folded on, landed and told; null when there is none to fold onto.</summary>

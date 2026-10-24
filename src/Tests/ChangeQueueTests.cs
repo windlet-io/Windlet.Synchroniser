@@ -91,6 +91,28 @@ public class ChangeQueueTests
     }
 
     [Test]
+    public void After_a_drop_no_later_event_is_queued_so_the_stream_never_holds_one_out_of_order()
+    {
+        var queue = new ChangeQueue(new FakePositions(), held: 1);
+
+        queue.Offer(At(100), Told("a"));
+        queue.Offer(At(200), Told("a"));
+        queue.Reader.TryRead(out _);
+
+        Assert.That(queue.Offer(At(300), Told("a")), Is.EqualTo(ChangeQueue.Offered.Dropped), "300 told before the dropped 200 would put the stream out of order");
+        Assert.That(queue.Tells(At(300)), Is.False);
+        Assert.That(queue.Reader.Count, Is.Zero);
+    }
+
+    [Test]
+    public void It_tells_an_event_after_the_checkpoint_and_not_one_at_or_before_it()
+    {
+        var queue = new ChangeQueue(new FakePositions { Stored = At(200) });
+
+        Assert.That(new[] { queue.Tells(At(100)), queue.Tells(At(200)), queue.Tells(At(201)), queue.Tells(null) }, Is.EqualTo(new[] { false, false, true, true }));
+    }
+
+    [Test]
     public void A_checkpoint_the_store_cannot_serve_fails_the_fold_so_it_is_tried_again_and_is_read_then()
     {
         var positions = new FakePositions { Stored = At(200), Unreadable = new InvalidOperationException("no leader") };

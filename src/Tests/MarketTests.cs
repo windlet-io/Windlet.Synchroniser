@@ -299,4 +299,23 @@ public class MarketTests
             Is.EqualTo(new[] { (Orderer, "JobQueued"), (Orderer, "JobPlaced"), (Host, "JobPlaced"), (Host, "NodeStateChanged") }), "the placement's two copies go in the one append");
         Assert.That(hub.Told.All(t => !t.Live), Is.True);
     }
+
+    [Test]
+    public async Task A_replayed_fact_past_the_checkpoint_is_told_only_once_its_partition_is_flushed_and_searchable_and_one_before_it_flushes_nothing()
+    {
+        var store = new FakePlatformStore();
+        var stream = new FakeChangeStream();
+        var catchingUp = new SynchroniserService(store, new FakePublisher(), Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
+        var atAppend = new List<(int Flushed, int Searchable)>();
+        stream.OnAppend = (_, _) => atAppend.Add((store.Flushed.Count(t => t == Orderer), store.MadeSearchable.Count(t => t == Orderer)));
+        var (data, meta) = Events.Of(new JobQueuedV1 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer, T0);
+
+        stream.TellsAll = false;
+        await catchingUp.FoldAsync(nameof(JobQueuedV1), T0, data.GetRawText(), meta.GetRawText(), at: new KurrentDB.Client.Position(100, 100));
+        Assert.That(store.Flushed, Is.Empty, "a fact the stream already holds costs the catch-up no flush");
+
+        stream.TellsAll = true;
+        await catchingUp.FoldAsync(nameof(JobQueuedV1), T0, data.GetRawText(), meta.GetRawText(), at: new KurrentDB.Client.Position(300, 300));
+        Assert.That(atAppend.Last(), Is.EqualTo((1, 1)), "flushed, then made searchable, before the stream heard it");
+    }
 }
