@@ -50,6 +50,13 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 doc.KeyLabel = e.KeyLabel ?? string.Empty;
                 doc.KeyCreatedAt = ctx.Applies;
             }, (_, ctx) => ctx.Applies) },
+        // Revoked: the account keeps going with no key, and the gate's read of it stops answering the old one.
+        { nameof(ApiKeyRevokedV1), (d, m) => FoldAccount<ApiKeyRevokedV1>(d, m, (doc, _, _) =>
+            {
+                doc.KeyHash = null;
+                doc.KeyLabel = null;
+                doc.KeyCreatedAt = null;
+            }, (e, ctx) => At(e.RevokedAt, ctx)) },
         // Closed for good: the key goes with it, and the gate's read of the account says so at once.
         { nameof(AccountClosedV1), (d, m) => FoldAccount<AccountClosedV1>(d, m, (doc, e, ctx) =>
             {

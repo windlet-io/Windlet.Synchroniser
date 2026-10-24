@@ -91,6 +91,19 @@ public class PlatformTests
     }
 
     [Test]
+    public void Revoking_the_key_clears_it_and_tells_the_account()
+    {
+        Onboard();
+        Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "account page" }, Tenant, at: T0.AddMinutes(1));
+        Send(new ApiKeyRevokedV1 { RevokedAt = T0.AddMinutes(5) }, Tenant, at: T0.AddMinutes(5));
+
+        var account = Doc(Tenant);
+        Assert.That((account.KeyHash, account.KeyLabel, account.KeyCreatedAt, account.ClosedAt, account.Applies),
+            Is.EqualTo(((string?)null, (string?)null, (DateTime?)null, (DateTime?)null, T0.AddMinutes(5))), "no key, still open");
+        Assert.That(Told<AccountChanged>().Select(t => t.Message.Event).Last(), Is.EqualTo(nameof(ApiKeyRevokedV1)));
+    }
+
+    [Test]
     public void A_fact_about_an_account_never_onboarded_is_a_gap_never_a_document()
     {
         Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant);

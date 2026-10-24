@@ -44,6 +44,12 @@ public class ApiKeyGeneratedV1
     public string? KeyLabel { get; set; }
 }
 
+/// <summary>The account's agent key is revoked: the account holds none until the next one.</summary>
+public class ApiKeyRevokedV1
+{
+    public DateTime RevokedAt { get; set; }
+}
+
 /// <summary>Closed for good: the key goes with it.</summary>
 public class AccountClosedV1
 {
