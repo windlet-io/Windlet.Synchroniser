@@ -218,7 +218,8 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Index(new PlatformDoc
         {
             Id = ctx.CorrelationId, DocType = DocTypes.Registration, CorrelationId = ctx.CorrelationId, TenantId = null, Applies = e.CreatedAt,
-            Status = "pending", UserCode = e.UserCode, AgentLabel = e.AgentLabel, Email = Text(e.Email), ExpiresAt = e.ExpiresAt, CreatedAt = e.CreatedAt
+            Status = "pending", UserCode = e.UserCode, AgentLabel = e.AgentLabel, Email = Text(e.Email), ExpiresAt = e.ExpiresAt, CreatedAt = e.CreatedAt,
+            Connection = Text(e.Connection), CredentialLifetime = e.CredentialLifetime == "session" ? "session" : "durable"
         }, PlatformTenantId);
     }
 

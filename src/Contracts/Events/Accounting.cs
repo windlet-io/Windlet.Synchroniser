@@ -95,6 +95,8 @@ public class RegistrationRequestedV1
     public string UserCode { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
     public DateTime ExpiresAt { get; set; }
+    public string? Connection { get; set; }
+    public string? CredentialLifetime { get; set; }
 }
 
 public class RegistrationApprovedV1

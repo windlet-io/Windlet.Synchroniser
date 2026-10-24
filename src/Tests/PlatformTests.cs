@@ -207,6 +207,17 @@ public class PlatformTests
     }
 
     [Test]
+    public void A_registration_keeps_the_connection_name_and_the_credential_lifetime_the_agent_asked_for()
+    {
+        Send(new RegistrationRequestedV1 { AgentLabel = "best", UserCode = "CDFGHJKM", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15), Connection = "windlet", CredentialLifetime = "session" }, "named", tenant: null);
+        Send(new RegistrationRequestedV1 { AgentLabel = "best", UserCode = "CDFGHJKN", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, "written-before-0-9-17", tenant: null);
+        Assert.That((Doc("named", SynchroniserService.PlatformTenantId).Connection, Doc("named", SynchroniserService.PlatformTenantId).CredentialLifetime),
+            Is.EqualTo(((string?)"windlet", (string?)"session")));
+        Assert.That((Doc("written-before-0-9-17", SynchroniserService.PlatformTenantId).Connection, Doc("written-before-0-9-17", SynchroniserService.PlatformTenantId).CredentialLifetime),
+            Is.EqualTo(((string?)null, (string?)"durable")), "an event written before the fields is a durable, unnamed connection");
+    }
+
+    [Test]
     public void A_denied_registration_says_so()
     {
         const string deviceCode = "another-device-code";

@@ -74,7 +74,7 @@ cross-account read (a node's workloads, below) is a term query on the same index
 | DocType | Partition, id | Fed by (Windlet.Accounting's streams) | What it answers |
 |---|---|---|---|
 | `Account` | the account, its id | `IndividualOnboardedV1` (kind individual, email), `OrganisationOnboardedV1` (kind organisation, name, owner, billing identity), `BillingIdentitySetV1` (the whole identity, replaced), `ApiKeyGeneratedV1` (`keyHash`, `keyLabel`, `keyCreatedAt` = `$applies`; a key claimed through a registration is recorded on the account's stream like one minted on the page), `ApiKeyRevokedV1` (the key cleared, the account open), `AccountClosedV1` (`closedAt`, the key cleared) | get-account; the API's key gate and the tenants root (by `keyHash`) |
-| `Registration` | `platform-001`, the registration id (the device code: never logged) | `RegistrationRequestedV1` (pending, `userCode`, `agentLabel`, `expiresAt`), `RegistrationApprovedV1`, `RegistrationDeniedV1`, `RegistrationClaimedV1` (`status`, `tenantId` of the account that decided) | get-registration (by `userCode`), the device flow's polling and claim |
+| `Registration` | `platform-001`, the registration id (the device code: never logged) | `RegistrationRequestedV1` (pending, `userCode`, `agentLabel`, `expiresAt`, `connection`, `credentialLifetime`), `RegistrationApprovedV1`, `RegistrationDeniedV1`, `RegistrationClaimedV1` (`status`, `tenantId` of the account that decided) | get-registration (by `userCode`), the device flow's polling and claim |
 | `AdminRegistration` | `platform-001`, the registration id | `AdminRegistrationRequestedV1`, `…ApprovedV1`, `…DeniedV1`, `…ClaimedV1` | the admin lane, when the API has one |
 | `Administrator` | `platform-001`, the administrator's id | `AdminKeyIssuedV1` (born with the first key), `AdminKeyRevokedV1` | the admin lane's key gate |
 | `Feedback`, `SupportReply` | the account, the message id | `FeedbackSubmittedV1`, `SupportReplyPostedV1`, `SupportReplyPostedV2` (one document per message, written once: an id naming a document of another kind, or an earlier message with other words, is refused and logged) | the support thread, when the API serves it |
@@ -99,9 +99,7 @@ The set is a best guess while the UI is built beside it; none of these is invent
    `ImagePulled`, `JobStarted`, `JobFinished`, `JobFailed`, `JobStopped`, `JobStopping`); no component appends them to
    the store yet.
 3. **The spending cap**: an event that sets the account's cap; until then `capAmount` is null and the API uses its default.
-4. **The registration's connection name and credential lifetime** (BEST 0.9.17), which get-registration returns: not on
-   `RegistrationRequestedV1`.
-5. **An organisation's people**: only its owner (`ownerId`) is known; members come with spec#123's `Collaborating` events.
+4. **An organisation's people**: only its owner (`ownerId`) is known; members come with spec#123's `Collaborating` events.
 
 A key's `last_used_at` is not an event and never will be (it would append on every call); the API keeps it or leaves it out.
 

@@ -88,6 +88,10 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>The eight symbols the person types, normalised (upper case, no separator). Never a hash, never a key.</summary>
     public string? UserCode { get; set; }
     public string? AgentLabel { get; set; }
+    /// <summary>Registration: the connection's name the agent sent (BEST 0.9.17); null when it sent none.</summary>
+    public string? Connection { get; set; }
+    /// <summary>Registration: durable or session.</summary>
+    public string? CredentialLifetime { get; set; }
     public DateTime? ApprovedAt { get; set; }
     public DateTime? DeniedAt { get; set; }
     public DateTime? ClaimedAt { get; set; }
