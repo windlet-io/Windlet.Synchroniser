@@ -6,7 +6,7 @@ Windlet repositories, with the local testbed `Windlet.Api/TESTBED.md`; this repo
 projects and how to run it is [`README.md`](README.md). In short:
 
 - Every change is made on `main`, one commit per piece of work, the subject one plain sentence saying what changed and
-  why, with no type prefix. Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No branch, no
+  why, with no type prefix; the one prefix is `Review:` on a commit that answers the review. Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No branch, no
   pull request. Open work is an issue on the Behavioralstate board (behavioralstate/spec, epic #55), never a plan file or
   a `TODO`.
 - Three gates before every push, in this order: the local gate, `scripts/gate.ps1` (or `scripts/gate.sh`), builds and
