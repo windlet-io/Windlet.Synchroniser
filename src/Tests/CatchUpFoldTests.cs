@@ -182,26 +182,28 @@ public class CatchUpFoldTests(Store store)
     [TestCase(Arrival.Live)]
     [TestCase(Arrival.CaughtUpInOneFlush)]
     [TestCase(Arrival.CaughtUpWithAFlushInTheMiddle)]
-    public void Revoking_a_key_takes_the_key_the_account_holds_now_and_a_later_one_opens_it_again_however_the_history_arrives(Arrival arrival)
+    public void Revoking_a_key_takes_the_key_the_account_holds_now_and_a_later_fold_never_brings_it_back_however_the_history_arrives(Arrival arrival)
     {
         using var p = Projection(live: arrival == Arrival.Live);
 
         p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
         p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "account page" }, Tenant, Tenant, T0.AddMinutes(1));
+        p.Send(new IndividualOnboardedV1 { Email = "other@company.com", OnboardedAt = T0 }, Other, Other, T0.AddMinutes(1));
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('c', 64) }, Other, Other, T0.AddMinutes(1));
         if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
             Assert.That(p.Repo.FlushAllTenants(), Is.True);   // Elasticsearch now holds the account keyed…
         p.Send(new ApiKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, Tenant, Tenant, T0.AddMinutes(2));
-        p.Send(new IndividualOnboardedV1 { Email = "other@company.com", OnboardedAt = T0 }, Other, Other, T0.AddMinutes(2));
-        p.Send(new ApiKeyGeneratedV1 { Hash = new string('c', 64) }, Other, Other, T0.AddMinutes(2));
+        // …and the next fold reads the account the revoke left in the buffer, never the keyed copy Elasticsearch still holds.
+        p.Send(new BillingIdentitySetV1 { LegalName = "Jo Bloggs Trading", AddressLines = ["2 Low Rd"], Country = "IE", BillingEmail = "jo@x.com", SetAt = T0.AddMinutes(3) }, Tenant, Tenant, T0.AddMinutes(3));
         if (arrival != Arrival.Live)
             p.Repo.WithNoDelay();
 
         Assert.Multiple(() =>
         {
             var account = Stored(Tenant)!;
-            Assert.That((account.KeyHash, account.KeyLabel, account.KeyCreatedAt, account.Email), Is.EqualTo(((string?)null, (string?)null, (DateTime?)null, (string?)"person@company.com")),
-                "the revoke folds onto the keyed account the buffer holds, never onto a keyless copy");
-            Assert.That(Stored(Other, Other)!.KeyHash, Is.EqualTo(new string('c', 64)), "another account in the same index is not this revoke's");
+            Assert.That((account.KeyHash, account.KeyLabel, account.KeyCreatedAt, account.LegalName), Is.EqualTo(((string?)null, (string?)null, (DateTime?)null, (string?)"Jo Bloggs Trading")),
+                "the revoke holds through the fold after it, flushed yet or not");
+            Assert.That(Stored(Other, Other)!.KeyHash, Is.EqualTo(new string('c', 64)), "another account's key in the same index is not this revoke's");
         });
 
         p.Send(new ApiKeyGeneratedV1 { Hash = new string('b', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(3));
