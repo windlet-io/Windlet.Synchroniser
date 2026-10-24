@@ -218,6 +218,15 @@ public class PlatformTests
     }
 
     [Test]
+    public void A_credential_lifetime_that_is_neither_durable_nor_session_is_projected_durable_and_said_so()
+    {
+        Send(new RegistrationRequestedV1 { AgentLabel = "best", UserCode = "CDFGHJKM", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15), CredentialLifetime = "Session" }, "odd", tenant: null);
+        Assert.That(Doc("odd", SynchroniserService.PlatformTenantId).CredentialLifetime, Is.EqualTo("durable"));
+        Assert.That(_log.Errors.Count(e => e.Contains("neither durable nor session")), Is.EqualTo(1));
+        Assert.That(_log.Errors.Any(e => e.Contains("odd")), Is.False, "a registration id never reaches a log line");
+    }
+
+    [Test]
     public void A_denied_registration_says_so()
     {
         const string deviceCode = "another-device-code";

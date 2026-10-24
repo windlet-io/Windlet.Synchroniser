@@ -215,6 +215,9 @@ public class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     {
         var ctx = EventContext.From(metadata);
         var e = data.ToEvent<RegistrationRequestedV1>();
+        // Accounting raises durable or session (none before 0.9.17, durable); any other word is projected durable, and said.
+        if (e.CredentialLifetime is not (null or "durable" or "session"))
+            Logger.LogError("{Event} names a credential lifetime that is neither durable nor session: projected as durable", nameof(RegistrationRequestedV1));
         Indexer.Index(new PlatformDoc
         {
             Id = ctx.CorrelationId, DocType = DocTypes.Registration, CorrelationId = ctx.CorrelationId, TenantId = null, Applies = e.CreatedAt,

@@ -42,7 +42,7 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 
 | Message | Told to | When |
 |---|---|---|
-| `AccountChanged` | the account; for a new organisation also its owner (with the organisation's id) | onboarded, billing identity set, key issued, closed |
+| `AccountChanged` | the account; for a new organisation also its owner (with the organisation's id) | onboarded, billing identity set, key issued, key revoked, closed |
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
@@ -115,8 +115,8 @@ over this index answers `IDataReader` and the queries so, every search filtered 
 | `TryValidateApiKeyAsync(tenant, hash)` | that Account's `keyHash` equals the hash and `closedAt` is null |
 | `TryFindTenantByApiKeyHashAsync(hash)` | a search across partitions: `docType` Account, `keyHash.keyword` = hash, no `closedAt`; the answer is `partition` |
 | `TryFindNodeByKeyHashAsync(tenant, hash)` | `docType` Node, `keyHash.keyword` = hash in the tenant's partition |
-| `TryGetRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` Registration |
-| `TryGetPendingRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` Registration, `userCode.keyword` = the normalised code, `status.keyword` pending (expired is derived from `expiresAt`) |
+| `TryGetRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` Registration; its `connection` and `credentialLifetime` are the token answer's name and the key's lifetime |
+| `TryGetPendingRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` Registration, `userCode.keyword` = the normalised code (or its `XXXX-XXXX` form), `status.keyword` pending (expired is derived from `expiresAt`) |
 | get-orders (`phase`, `limit`), get-workloads | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
 | get-usage | the tenant's orders: those with a `startedAt` for the jobs and `spent` (to `endedAt`, or now while live; `outcome` lost = end inferred), and the live ones for `held` (what is left of `deadlineSeconds` at `pricePerSecond`, the whole deadline for one not started yet); the cap: the Account's `capAmount`/`capCurrency` when set, else the API's default (today `Fake.CapAmount` and the menu's currency) |
 | get-nodes | `docType` Node in the tenant's partition |

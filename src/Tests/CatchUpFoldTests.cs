@@ -129,7 +129,7 @@ public class CatchUpFoldTests(Store store)
         using var p = Projection(live: arrival == Arrival.Live);
 
         p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
-        p.Send(new RegistrationRequestedV1 { AgentLabel = "Claude Desktop", UserCode = "7HGDC6W7", CreatedAt = T0.AddMinutes(1), ExpiresAt = T0.AddMinutes(16) }, Registration, null, T0.AddMinutes(1));
+        p.Send(new RegistrationRequestedV1 { AgentLabel = "Claude Desktop", UserCode = "7HGDC6W7", CreatedAt = T0.AddMinutes(1), ExpiresAt = T0.AddMinutes(16), Connection = "acme-payroll-dev", CredentialLifetime = "session" }, Registration, null, T0.AddMinutes(1));
         if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
             Assert.That(p.Repo.FlushAllTenants(), Is.True);   // Elasticsearch now holds the registration PENDING and the account keyless…
         p.Send(new RegistrationApprovedV1 { TenantId = Tenant, ApprovedAt = T0.AddMinutes(2) }, Registration, Tenant, T0.AddMinutes(2));
@@ -144,6 +144,8 @@ public class CatchUpFoldTests(Store store)
             var registration = Stored(Registration, Platform)!;
             Assert.That((registration.Status, registration.TenantId, registration.ApprovedAt), Is.EqualTo(((string?)"claimed", (string?)Tenant, (DateTime?)T0.AddMinutes(2))),
                 "the claim folds onto the approval the buffer holds, never onto the flushed pending copy");
+            Assert.That((registration.Connection, registration.CredentialLifetime), Is.EqualTo(((string?)"acme-payroll-dev", (string?)"session")),
+                "the name and the lifetime the agent asked for outlive the approval and the claim");
             var account = Stored(Tenant)!;
             Assert.That((account.KeyHash, account.KeyLabel, account.LegalName, account.Email), Is.EqualTo(((string?)new string('a', 64), (string?)"Claude Desktop", (string?)"Jo Bloggs Trading", (string?)"person@company.com")),
                 "each fact lands on the account as the previous ones left it, flushed yet or not");
@@ -175,6 +177,36 @@ public class CatchUpFoldTests(Store store)
             Assert.That((Stored(Tenant)!.ClosedAt, Stored(Tenant)!.KeyHash, Stored(Tenant)!.Email), Is.EqualTo(((DateTime?)T0.AddDays(1), (string?)null, (string?)"person@company.com")));
             Assert.That((Stored(Other, Other)!.ClosedAt, Stored(Other, Other)!.KeyHash), Is.EqualTo(((DateTime?)null, (string?)new string('c', 64))), "another account in the same index is not this closing's");
         });
+    }
+
+    [TestCase(Arrival.Live)]
+    [TestCase(Arrival.CaughtUpInOneFlush)]
+    [TestCase(Arrival.CaughtUpWithAFlushInTheMiddle)]
+    public void Revoking_a_key_takes_the_key_the_account_holds_now_and_a_later_one_opens_it_again_however_the_history_arrives(Arrival arrival)
+    {
+        using var p = Projection(live: arrival == Arrival.Live);
+
+        p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "account page" }, Tenant, Tenant, T0.AddMinutes(1));
+        if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
+            Assert.That(p.Repo.FlushAllTenants(), Is.True);   // Elasticsearch now holds the account keyed…
+        p.Send(new ApiKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, Tenant, Tenant, T0.AddMinutes(2));
+        p.Send(new IndividualOnboardedV1 { Email = "other@company.com", OnboardedAt = T0 }, Other, Other, T0.AddMinutes(2));
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('c', 64) }, Other, Other, T0.AddMinutes(2));
+        if (arrival != Arrival.Live)
+            p.Repo.WithNoDelay();
+
+        Assert.Multiple(() =>
+        {
+            var account = Stored(Tenant)!;
+            Assert.That((account.KeyHash, account.KeyLabel, account.KeyCreatedAt, account.Email), Is.EqualTo(((string?)null, (string?)null, (DateTime?)null, (string?)"person@company.com")),
+                "the revoke folds onto the keyed account the buffer holds, never onto a keyless copy");
+            Assert.That(Stored(Other, Other)!.KeyHash, Is.EqualTo(new string('c', 64)), "another account in the same index is not this revoke's");
+        });
+
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('b', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(3));
+        p.Repo.WithNoDelay();
+        Assert.That((Stored(Tenant)!.KeyHash, Stored(Tenant)!.KeyLabel), Is.EqualTo(((string?)new string('b', 64), (string?)"Claude Desktop")));
     }
 
     [Test]
