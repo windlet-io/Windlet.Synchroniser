@@ -1,4 +1,4 @@
-# The local gate (SDLC.md section 4): build and test the solution in Release. Ends in GATE GREEN or stops at the first red
+# The local gate (Windlet.Api/SDLC.md section 4): build and test the solution in Release. Ends in GATE GREEN or stops at the first red
 # step with a non-zero exit code. Run from anywhere: `pwsh scripts/gate.ps1`. A projector has no manifest, so there is no
 # best-validate here: that is the API's gate.
 $ErrorActionPreference = 'Stop'

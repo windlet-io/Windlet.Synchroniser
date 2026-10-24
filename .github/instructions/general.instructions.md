@@ -1,0 +1,36 @@
+# Windlet.Synchroniser: the rules every change is held to
+
+Windlet.Synchroniser is the projector: the only writer of Windlet's read model and the live-update hub. How a change
+gets from a requirement to production, for the five Windlet repositories together, is the workspace's lifecycle,
+[`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md); these are the rules of this
+repository's own that it holds every change to, and what its reviewer reads with it.
+
+## Design rules
+
+- This service is the only writer of Windlet's read model: it sends no command. A component appends events; the API reads
+  the documents.
+- Every state change is told: a fold that changed a document tells the owning account's group on the hub (`/synchub`) once
+  the document has landed, ids and a status only, never data and never a secret. The hub opens an account's group only to a
+  Hanko session that may see that account.
+- ONE document class (`PlatformDoc`), flat, in ONE index every account shares; an entity is a `DocType` value and the
+  fields it needs, never a second class or a second index without the reason written in the README. Every document lives
+  in a partition (the account, or `platform-001` for what belongs to nobody yet) and is stored under `{partition}:{id}`.
+- Whatever a projection needs is ON THE EVENT; the only lookups are into this read model, through the store, buffer
+  first. A fact about a document never declared is a gap, logged, never a document made from half a history. An event
+  that a query needs and no component raises is named in the README and on the slice's issue, never invented here.
+- Catching up folds exactly as live does (the store's contract in `Core/DocumentRepo`), and every start replays the whole
+  history over the index the last start left.
+- No secret in a document or a log: a key is a hash, a registration's id (a device code) is never logged. No secret in
+  any file of the repository: the host reads the environment, and `appsettings.dev.json` holds only the testbed's local
+  defaults.
+
+## Build
+
+- Contracts (the event's POCO, copied from the component's shape) → Platform (the DocType's fields, the fold) → Tests
+  (the fold through `ProcessEventAppeared` over the in-memory store; the store's behaviour over the fake Elasticsearch; a
+  fold that reads what the history wrote, through `CatchUpFoldTests`) → README (the doctype table, the events, what the
+  API reads).
+- A change to the store is proven over the fake Elasticsearch and over a local one where it answers
+  (`CatchUpFoldTests`, a throwaway replica-less index, deleted after); a change to a fold, on the workspace testbed too
+  (`Windlet.Api/TESTBED.md`): the accounts lane, on an event recorded after the restart.
+- A failing count is never reported as passing.

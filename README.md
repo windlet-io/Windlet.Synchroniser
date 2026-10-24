@@ -24,7 +24,7 @@ KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServic
 
 ## The hub: what the UI is told
 
-Windlet.Ui does not connect to the hub yet: its live channel today is the API's event stream (its SDLC: "No channel stands
+Windlet.Ui does not connect to the hub yet: its live channel today is the API's event stream (its instructions: "No channel stands
 in for another"), so taking the hub up is a change of the UI's, to be agreed on spec#120. What follows is the contract it
 connects to.
 
@@ -159,5 +159,7 @@ pwsh scripts/gate.ps1        # or scripts/gate.sh
 
 ## How it is built and shipped
 
-[`SDLC.md`](SDLC.md) is the one place the lifecycle is written down: every change on `main` after the local gate and the
-review, no pull request. [`CLAUDE.md`](CLAUDE.md) is the assistant's reading of it, with the projection's rules.
+The workspace's lifecycle is [`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md), with the local testbed `Windlet.Api/TESTBED.md`: every change on
+`main`, proven on the testbed and reviewed (`/windlet-review`) before the push, then deployed by
+`Windlet.Api/testbed/deploy-prod.sh`. This repository's own rules are [`.github/instructions/general.instructions.md`](.github/instructions/general.instructions.md);
+[`CLAUDE.md`](CLAUDE.md) is the assistant's reading of both, with the projection's rules.

@@ -1,18 +1,19 @@
 # CLAUDE.md
 
-How this repository is built and shipped is [`SDLC.md`](SDLC.md), the one place the lifecycle is written down; read it
-before changing anything, and keep it the current rule when a change moves the process. What the projector is, what it
+How Windlet is built and shipped is [`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md), the one lifecycle of the five
+Windlet repositories, with the local testbed `Windlet.Api/TESTBED.md`; this repository's own rules are
+[`.github/instructions/general.instructions.md`](.github/instructions/general.instructions.md). Read both before changing anything, and keep them the current rule when a change moves the process. What the projector is, what it
 projects and how to run it is [`README.md`](README.md). In short:
 
 - Every change is made on `main`, one commit per piece of work, the subject one plain sentence saying what changed and
   why, with no type prefix. Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No branch, no
   pull request. Open work is an issue on the Behavioralstate board (behavioralstate/spec, epic #55), never a plan file or
   a `TODO`.
-- Two gates before every push, both mandatory and in this order: the local gate, `scripts/gate.ps1` (or
-  `scripts/gate.sh`), builds and tests in Release and must end in `GATE GREEN`; then the review, `/workspace-review`
-  with this repository as its argument, every finding fixed on `main` with a test or set aside with its reason. The
-  local gate runs again on the head that is pushed. Nothing is pushed until both are done; the first push of this
-  repository is on the owner's word.
+- Three gates before every push, in this order: the local gate, `scripts/gate.ps1` (or `scripts/gate.sh`), builds and
+  tests in Release and must end in `GATE GREEN`; the testbed's lanes for this repository (`Windlet.Api/TESTBED.md`), after
+  `Windlet.Api/testbed/restart-component.ps1 synchroniser`; then the review, `/windlet-review`, every finding fixed on `main`
+  with a test or set aside with its reason. The gates run again on the head that is pushed; after the push,
+  `Windlet.Api/testbed/deploy-prod.sh synchroniser` deploys it to windlet.io.
 - The read model is ONE flat class, `Synchroniser.Platform/Model/PlatformDoc`, in ONE index every account shares
   (`Partitioning.SharedIndex`): never a nested object or a list of objects (sub-data is one `*Json` string field), never a
   second document class, never an index per account. A new entity is a `DocTypes` value and its fields. The store stamps

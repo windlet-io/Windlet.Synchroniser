@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The local gate (SDLC.md section 4), the shape CI runs: build and test the solution in Release. Ends in GATE GREEN or stops
+# The local gate (Windlet.Api/SDLC.md section 4), the shape CI runs: build and test the solution in Release. Ends in GATE GREEN or stops
 # at the first red step with a non-zero exit code. A projector has no manifest, so there is no best-validate here.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
