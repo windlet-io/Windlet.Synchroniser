@@ -65,7 +65,8 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
         if (string.IsNullOrWhiteSpace(settings.BUS_LINK)) return;
         certManager.TryGetCertificate(settings, out var certificate);
         var client = WorkerGrpc.CreateEventStoreClient(settings, $"windlet-sync-changes-{Guid.NewGuid():N}", certificate);
-        _queue = new ChangeQueue(new PositionRepository(settings.ChangesPositionStreamName, "PositionSaved", client), storeEnd: () => StoreEnd(client));
+        // The position repository reaches the store when it is made: on the first read, never while the host starts.
+        _queue = new ChangeQueue(() => new PositionRepository(settings.ChangesPositionStreamName, "PositionSaved", client), storeEnd: () => StoreEnd(client));
     }
 
     /// <summary>The position of the store's last event, the start for a checkpoint not saved yet (an empty store: its start).</summary>
@@ -102,12 +103,12 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
             _logger.LogInformation("Change stream: off (no BUS_LINK)");
             return;
         }
+        // The host starts without waiting on the store or the broker.
+        await Task.Yield();
         while (!stop.IsCancellationRequested)
         {
             try
             {
-                // Read before the first await, so while the host starts and before the projection does: a first checkpoint is
-                // the store's end as this host found it.
                 _ = _queue.Saved;
                 var factory = new ConnectionFactory { Uri = new Uri(_settings.BUS_LINK), ClientProvidedName = "windlet-synchroniser-changes" };
                 await using var connection = await factory.CreateConnectionAsync(stop);
@@ -138,6 +139,11 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
                 return;
+            }
+            catch (StoreUnavailableException e)
+            {
+                _logger.LogWarning("Change stream: {Reason}; trying again in 5 s", e.Message);
+                try { await Task.Delay(TimeSpan.FromSeconds(5), stop); } catch (OperationCanceledException) { return; }
             }
             catch (Exception e)
             {

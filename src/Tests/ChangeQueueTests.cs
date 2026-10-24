@@ -132,13 +132,38 @@ public class ChangeQueueTests
     [Test]
     public void A_checkpoint_the_store_cannot_serve_fails_the_fold_so_it_is_tried_again_and_is_read_then()
     {
-        var positions = new FakePositions { Stored = At(200), Unreadable = new InvalidOperationException("no leader") };
+        var positions = new FakePositions { Stored = At(200), Unreadable = true };
         var queue = new ChangeQueue(positions);
 
         Assert.Throws<StoreUnavailableException>(() => queue.Offer(At(100), Told("a")));
 
-        positions.Unreadable = null;
+        positions.Unreadable = false;
         Assert.That(queue.Offer(At(100), Told("a")), Is.EqualTo(ChangeQueue.Offered.AlreadyTold));
+    }
+
+    [Test]
+    public void A_checkpoint_that_could_not_be_read_is_never_taken_for_a_first_start_and_replaced_by_the_store_s_end()
+    {
+        var positions = new FakePositions { Stored = At(200), Unreadable = true };
+        var queue = new ChangeQueue(positions, storeEnd: () => At(500));
+
+        Assert.Throws<StoreUnavailableException>(() => queue.Offer(At(300), Told("a")));
+        Assert.That(positions.Saves, Is.Empty, "a checkpoint moved to 500 would skip 300 for good");
+
+        positions.Unreadable = false;
+        Assert.That(queue.Offer(At(300), Told("a")), Is.EqualTo(ChangeQueue.Offered.Queued));
+    }
+
+    [Test]
+    public void The_position_stream_is_made_on_the_first_read_never_with_the_queue()
+    {
+        var made = 0;
+        var queue = new ChangeQueue(() => { made++; return new FakePositions(); });
+        Assert.That(made, Is.Zero, "the host builds the queue while it starts; the store may not answer then");
+
+        queue.Offer(At(1), Told("a"));
+        queue.Offer(At(2), Told("a"));
+        Assert.That(made, Is.EqualTo(1));
     }
 
     [Test]

@@ -19,9 +19,14 @@ namespace Windlet.Synchroniser.Core;
 /// start tells them again in order; <see cref="Confirmed"/> says when the queue has drained after a drop, the moment for the
 /// host to restart.
 /// </summary>
-public sealed class ChangeQueue(IPositionRepository checkpoint, int held = ChangeQueue.DefaultHeld, Func<Position>? storeEnd = null)
+public sealed class ChangeQueue(Func<IPositionRepository> checkpoints, int held = ChangeQueue.DefaultHeld, Func<Position>? storeEnd = null)
 {
     public const int DefaultHeld = 10_000;
+
+    /// <summary>The position stream made at once (a test's); the host's is made on the first read, never while the host starts.</summary>
+    public ChangeQueue(IPositionRepository checkpoint, int held = DefaultHeld, Func<Position>? storeEnd = null) : this(() => checkpoint, held, storeEnd) { }
+
+    private IPositionRepository? _checkpoint;
 
     /// <summary>One event's messages, in the order they go, each under its id.</summary>
     public sealed record Item(Position? At, IReadOnlyList<(AccountEvent Message, string Id)> Messages);
@@ -85,7 +90,7 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
     {
         lock (_lock)
         {
-            if (item.At is { } at && !_dropped) checkpoint.Set(at);
+            if (item.At is { } at && !_dropped) _checkpoint?.Set(at);
             return _dropped && _pending.Reader.Count == 0;
         }
     }
@@ -93,19 +98,26 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
     private void Read()
     {
         if (_read) return;
+        bool readable;
+        Position saved;
         try
         {
-            if (checkpoint.TryGet(out var saved) && saved != Position.Start) _saved = _told = saved;
-            else if (storeEnd?.Invoke() is { } end && end != Position.Start)
+            _checkpoint ??= checkpoints();
+            // The position repository answers a missing stream with its start, and a read it could not make with false.
+            readable = _checkpoint.TryGet(out saved);
+            if (readable && saved == Position.Start && storeEnd?.Invoke() is { } end && end != Position.Start)
             {
-                checkpoint.Set(end);
-                _saved = _told = end;
+                _checkpoint.Set(end);
+                saved = end;
             }
         }
         catch (Exception e)
         {
             throw new StoreUnavailableException($"the change stream's checkpoint could not be read ({e.GetBaseException().Message})");
         }
+        // Never taken for a first start: a checkpoint replaced by the store's end would skip what lies between for good.
+        if (!readable) throw new StoreUnavailableException("the change stream's checkpoint could not be read");
+        if (saved != Position.Start) _saved = _told = saved;
         _read = true;
     }
 }

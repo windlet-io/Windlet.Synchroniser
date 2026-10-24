@@ -96,19 +96,21 @@ public class FakeChangeStream : IChangeStream
     }
 }
 
-/// <summary>A position stream in memory: what was saved last, and every save.</summary>
+/// <summary>
+/// A position stream in memory, answering as the real repository does: a missing stream is its start (true), a read it could not
+/// make is false (it never throws); what was saved last, and every save.
+/// </summary>
 public class FakePositions : EventStore.PositionRepository.Gprc.IPositionRepository
 {
     public KurrentDB.Client.Position? Stored { get; set; }
     public List<KurrentDB.Client.Position> Saves { get; } = [];
-    public Exception? Unreadable { get; set; }
+    public bool Unreadable { get; set; }
     public string PositionEventType => "PositionSaved";
     public KurrentDB.Client.Position Get() => Stored ?? KurrentDB.Client.Position.Start;
     public bool TryGet(out KurrentDB.Client.Position position)
     {
-        if (Unreadable is { } e) throw e;
-        position = Stored ?? default;
-        return Stored is not null;
+        position = Stored ?? KurrentDB.Client.Position.Start;
+        return !Unreadable;
     }
     public void Set(KurrentDB.Client.Position position)
     {
