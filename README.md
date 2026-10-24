@@ -112,7 +112,7 @@ rows marked so are what its reader will query then. Every search is filtered on 
 
 | The API needs | It reads |
 |---|---|
-| `TryGetAccountAsync(tenant)`: get-account, and the key gate | GET `_id` `{tenant}:{tenant}`, `docType` Account; the gate opens with a key when the Account's `keyHash` equals its hash and `closedAt` is null; its `applies` (the instant of its last change) tells the token endpoint a fold that has not reached a claim from an account that moved past it |
+| `TryGetAccountAsync(tenant)`: get-account, and the key gate | GET `_id` `{tenant}:{tenant}`, `docType` Account; the gate opens with a key when the Account's `keyHash` equals its hash and `closedAt` is null; its `applies` (the stamp of the last fact folded onto it) is how the token endpoint tells, two bounds after a claim, an account that moved past the claim from one whose fold has not reached it |
 | `TryFindTenantByApiKeyHashAsync(hash)`: the tenants root, the token endpoint's settle | a search across partitions: `docType` Account, `keyHash.keyword` = hash, no `closedAt`; the answer is the one `partition` the hits name (none, or more than one: no answer), confirmed by a GET of that Account |
 | `TryGetRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` Registration; its `connection` and `credentialLifetime` are the token answer's name and the key's lifetime |
 | `TryGetPendingRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` Registration, `userCode.keyword` = the normalised code (or, for an 8-symbol one, its `XXXX-XXXX` form), `status.keyword` pending (expired is derived from `expiresAt`) |
