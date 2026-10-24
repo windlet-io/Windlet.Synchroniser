@@ -194,6 +194,8 @@ public class MarketTests
         Assert.That((Order.Phase, Order.Outcome, Order.Reason), Is.EqualTo(((string?)"ended", (string?)"lost", (string?)SynchroniserService.NodeLostReason)));
         Assert.That(Told("JobFailed").Select(f => f.TenantId), Is.EqualTo(new[] { Orderer, Host }));
         Assert.That(Told("JobFailed")[0].Envelope["data"]!["reason"]!.GetValue<string>(), Is.EqualTo(SynchroniserService.NodeLostReason));
+        Assert.That((Told("JobFailed")[0].Envelope["data"]!["peer"], Told("JobFailed")[1].Envelope["data"]!["peer"]!.GetValue<string>()), Is.EqualTo(((JsonNode?)null, "lab-a")),
+            "the orderer is not told which node, the node's own copy names it");
     }
 
     [Test]

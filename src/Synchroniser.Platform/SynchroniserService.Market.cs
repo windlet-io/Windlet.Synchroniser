@@ -17,7 +17,7 @@ namespace Windlet.Synchroniser.Platform;
 /// </summary>
 public partial class SynchroniserService
 {
-    /// <summary>The source of every fact the platform tells itself; a node's own facts keep the node's source.</summary>
+    /// <summary>The source of every fact the platform tells itself; a node's own facts keep the node's source on its own account's stream.</summary>
     public const string EventSource = "io.windlet.platform";
     /// <summary>The source a node's fact carries on another account's stream: told by a node, not by which one.</summary>
     public const string NodeSource = "best-peer";
@@ -94,8 +94,9 @@ public partial class SynchroniserService
         });
 
     /// <summary>
-    /// A fact the node told, re-told verbatim on the ordering account's stream under the order's correlation (its id becomes the
-    /// stream's), addressed to the node when it reads that stream. What it says of the order is timed by the platform's clock.
+    /// A fact the node told, re-told on the ordering account's stream under the order's correlation (its id becomes the stream's):
+    /// verbatim and addressed to the node when it is that account's own, else with the node opaque (source best-peer, no peer, no
+    /// device). What it says of the order is timed by the platform's clock.
     /// </summary>
     private void HandleNodeFactReportedV1(JsonElement data, JsonElement metadata)
     {

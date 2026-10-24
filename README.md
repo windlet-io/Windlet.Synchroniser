@@ -98,7 +98,7 @@ Every fact of the market that a person, an agent or a node reads is appended, li
 reads it: body `{tenantId, event}` with the CloudEvent (source `io.windlet.platform`, `correlationid` the order, `time` the
 event's), header `x-stream-filter-value` the account. Windlet.Api reads it filtered to the account and serves the stream
 offset as the event's id. `JobQueued`, `JobPlaced`, `JobStopping`, `JobFailed`, `JobStopped` and `NodeStateChanged` are the
-market's; a node's own facts are re-told verbatim with the order's correlation. A placement, a stop and the market's end of
+market's; a node's own facts are re-told with the order's correlation, verbatim when the node is the account's own, else with the node opaque (source `best-peer`, no `peer`, no `device`). A placement, a stop and the market's end of
 an order are addressed to the node (`windletnode` = its id); when the node is another account's, the ordering account's copy
 is not addressed and a copy kept to the node (`windletaudience: node`) goes on the node's account. Not written when
 `BUS_LINK` is empty; held in memory (10 000 at most) and retried while the broker is away. A replay after a restart tells
