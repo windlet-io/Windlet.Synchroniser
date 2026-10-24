@@ -90,23 +90,19 @@ will be on the `Account` once an event sets it.
 
 The set is a best guess while the UI is built beside it; none of these is invented here.
 
-1. **The stream category.** Windlet.Accounting writes `EVENT_CATEGORY` `Accounting`, so its streams are
-   `Accounting-ManagingAccount-…`: outside the `Windlet` prefix this service reads, and the same category as DotQuant's
-   accounting on a shared store. It must be `WindletAccounting` (as Sudio's is `SynionAccounting`) before anything of it is
-   projected; `PlatformTests` pins the prefix.
-2. **A revoked agent key.** Windlet.Api has `revoke-api-key`; Windlet.Accounting raises no `ApiKeyRevokedV1`.
-3. **Nodes**: registered (name, the node key's hash, when), its key revoked, its state changed (registered → up → lost, the
+1. **A revoked agent key.** Windlet.Api has `revoke-api-key`; Windlet.Accounting raises no `ApiKeyRevokedV1`.
+2. **Nodes**: registered (name, the node key's hash, when), its key revoked, its state changed (registered → up → lost, the
    driver, the devices as reported). The readings themselves are not events: a reading that changes no state appends
    nothing, so the state change and the device set it reports are the facts; how recent a reading is stays the API's.
-4. **Orders**: queued (size, the receipt's price per second and currency, the deadline), placed (node id, node name,
+3. **Orders**: queued (size, the receipt's price per second and currency, the deadline), placed (node id, node name,
    device, attempt), pulling, started (best-peer's job id), and ended as finished, failed, stopped or lost (outcome,
    reason); the stop asked (`JobStopping`). The API's stream already names them (`JobQueued`, `JobPlaced`, `ImagePulling`,
    `ImagePulled`, `JobStarted`, `JobFinished`, `JobFailed`, `JobStopped`, `JobStopping`); no component appends them to
    the store yet.
-5. **The spending cap**: an event that sets the account's cap; until then `capAmount` is null and the API uses its default.
-6. **The registration's connection name and credential lifetime** (BEST 0.9.17), which get-registration returns: not on
+4. **The spending cap**: an event that sets the account's cap; until then `capAmount` is null and the API uses its default.
+5. **The registration's connection name and credential lifetime** (BEST 0.9.17), which get-registration returns: not on
    `RegistrationRequestedV1`.
-7. **An organisation's people**: only its owner (`ownerId`) is known; members come with spec#123's `Collaborating` events.
+6. **An organisation's people**: only its owner (`ownerId`) is known; members come with spec#123's `Collaborating` events.
 
 A key's `last_used_at` is not an event and never will be (it would append on every call); the API keeps it or leaves it out.
 
