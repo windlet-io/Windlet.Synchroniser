@@ -16,6 +16,8 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
     protected readonly Microsoft.Extensions.Logging.ILogger Logger;
     private readonly SyncroniserParams<T> _params;
     protected bool LiveProcessingStarted;
+    /// <summary>Where the event being folded was recorded in the store (null: not read off the store); the change stream's checkpoint is made of it.</summary>
+    protected GRPCPosition? Recorded { get; private set; }
     /// <summary>The lanes' throwaway accounts a catch-up skips (TestAccounts).</summary>
     protected TestAccounts TestAccounts { get; } = new(DateTime.UtcNow);
     private readonly HashSet<string> _ignoreSources = new();
@@ -301,7 +303,8 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
                 var metaDataAsJson = Encoding.UTF8.GetString(evt.Event.Metadata.ToArray());
                 if (string.IsNullOrWhiteSpace(metaDataAsJson))
                     return;
-                await FoldAsync(evt.Event.EventType, evt.Event.Created, Encoding.UTF8.GetString(evt.Event.Data.ToArray()), metaDataAsJson, _cts.Token);
+                GRPCPosition? at = evt.OriginalPosition is { } original ? new GRPCPosition(original.CommitPosition, original.PreparePosition) : null;
+                await FoldAsync(evt.Event.EventType, evt.Event.Created, Encoding.UTF8.GetString(evt.Event.Data.ToArray()), metaDataAsJson, _cts.Token, at);
             }
 
             Interlocked.Increment(ref _eventsProcessed); // progress counter for the catch-up heartbeat
@@ -340,9 +343,10 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
     /// <see cref="RetryDelays"/>, then every last delay, until it lands or the service stops: the subscription waits on it, so no
     /// later event moves the checkpoint past it. A fold reads what it folds onto and writes the whole document, so trying it
     /// again is the same fold. Any other failure can never succeed as it is (a document refused, an event missing what the fold
-    /// needs) and is let through at once, to be logged. True when the handler ran.
+    /// needs) and is let through at once, to be logged. True when the handler ran. <paramref name="at"/> is where the event was
+    /// recorded, <see cref="Recorded"/> while its handler runs.
     /// </summary>
-    internal async Task<bool> FoldAsync(string eventType, DateTime recorded, string dataJson, string metaDataJson, CancellationToken cancellationToken = default)
+    internal async Task<bool> FoldAsync(string eventType, DateTime recorded, string dataJson, string metaDataJson, CancellationToken cancellationToken = default, GRPCPosition? at = null)
     {
         if (!HandlingFunctions.TryGetValue(eventType, out var handler) || string.IsNullOrWhiteSpace(metaDataJson))
             return false;
@@ -364,6 +368,7 @@ public abstract class SyncroniserServiceBase<T> : ISyncService where T : class
         {
             try
             {
+                Recorded = at;
                 handler(data, metaData);
                 return true;
             }

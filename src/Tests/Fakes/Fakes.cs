@@ -68,15 +68,41 @@ public static class Events
     public static SyncroniserParams<T> Params<T>(IMultiTenantIndexer<T> indexer, string ns) where T : class => new(new object(), indexer, new object(), new object(), ns, 1);
 }
 
-/// <summary>What the projection appended to the account streams, in order: (account, CloudEvent).</summary>
+/// <summary>What the projection appended to the account streams, in order: (account, CloudEvent), and the store's position of each event.</summary>
 public class FakeChangeStream : IChangeStream
 {
     public List<(string TenantId, System.Text.Json.Nodes.JsonObject Envelope)> Appended { get; } = [];
+    public List<KurrentDB.Client.Position?> Positions { get; } = [];
     /// <summary>Runs on every append: a test reads there what had happened by then.</summary>
     public Action<string, System.Text.Json.Nodes.JsonObject>? OnAppend { get; set; }
-    public void Append(string tenantId, System.Text.Json.Nodes.JsonObject envelope)
+    public void Append(KurrentDB.Client.Position? at, IReadOnlyList<AccountEvent> messages)
     {
-        OnAppend?.Invoke(tenantId, envelope);
-        Appended.Add((tenantId, envelope));
+        Positions.Add(at);
+        foreach (var (tenantId, envelope) in messages)
+        {
+            OnAppend?.Invoke(tenantId, envelope);
+            Appended.Add((tenantId, envelope));
+        }
+    }
+}
+
+/// <summary>A position stream in memory: what was saved last, and every save.</summary>
+public class FakePositions : EventStore.PositionRepository.Gprc.IPositionRepository
+{
+    public KurrentDB.Client.Position? Stored { get; set; }
+    public List<KurrentDB.Client.Position> Saves { get; } = [];
+    public Exception? Unreadable { get; set; }
+    public string PositionEventType => "PositionSaved";
+    public KurrentDB.Client.Position Get() => Stored ?? KurrentDB.Client.Position.Start;
+    public bool TryGet(out KurrentDB.Client.Position position)
+    {
+        if (Unreadable is { } e) throw e;
+        position = Stored ?? default;
+        return Stored is not null;
+    }
+    public void Set(KurrentDB.Client.Position position)
+    {
+        Stored = position;
+        Saves.Add(position);
     }
 }

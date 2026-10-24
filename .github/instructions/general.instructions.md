@@ -13,7 +13,9 @@ repository's own that it holds every change to, and what its reviewer reads with
   the document has landed, ids and a status only, never data and never a secret. The hub opens an account's group only to a
   Hanko session that may see that account.
 - The market's facts are told a second time, as data, on the change stream (`IChangeStream`, the RabbitMQ stream
-  `windlet-changes` the API serves as the account's events), live only and once the document is searchable: what a node
+  `windlet-changes` the API serves as the account's events), live once the document is searchable, and after a restart
+  from the stream's own checkpoint (`windlet-changes-position`, moved only once the broker holds the event), never "live
+  only": what a node
   must act on is addressed to it, and another account's node is opaque to the orderer (no node name, no device, the
   source `best-peer`).
 - ONE document class (`PlatformDoc`), flat, in ONE index every account shares; an entity is a `DocType` value and the

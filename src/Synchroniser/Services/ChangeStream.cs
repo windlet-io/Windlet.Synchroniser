@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Threading.Channels;
+using EventStore.PositionRepository.Gprc;
+using KurrentDB.Client;
 using RabbitMQ.Client;
 using Windlet.Synchroniser.Contracts;
 using Windlet.Synchroniser.Core;
@@ -42,50 +43,72 @@ public static class ChangeStreams
 }
 
 /// <summary>
-/// Appends to the stream from a queue of its own, with the broker's confirmation of every message: a broker that restarts or is
-/// down holds the events here (up to <see cref="Held"/>, then each one dropped is logged) and they go once it is back, in order,
-/// each under the id it was given when appended (a retry after a lost confirmation may append it twice). The queue is in memory:
-/// this host stopping while the broker is down loses what waited. The hub's pages never wait on it. BUS_LINK unset: off.
+/// Appends to the stream from its <see cref="ChangeQueue"/>, with the broker's confirmation of every message, and moves the
+/// checkpoint (the position stream <see cref="Settings.ChangesPositionStreamName"/>) once the broker holds an event's messages:
+/// a restart tells on from there, the replay's facts after it included. A broker that restarts or is down holds the events in
+/// the queue and they go once it is back, in order, each under its id (a retry after a lost confirmation appends it again under
+/// the same id). An event dropped from a full queue stops the checkpoint, and once the queue has drained this host stops, so its
+/// next start tells again from there. The hub's pages never wait on it. BUS_LINK unset: off.
 /// </summary>
-public sealed class RabbitChangeStream(Settings settings, ILogger<RabbitChangeStream> logger) : BackgroundService, IChangeStream
+public sealed class RabbitChangeStream : BackgroundService, IChangeStream
 {
-    public const int Held = 10_000;
+    private readonly Settings _settings;
+    private readonly IHostApplicationLifetime _lifetime;
+    private readonly ILogger<RabbitChangeStream> _logger;
+    private readonly ChangeQueue? _queue;
 
-    private readonly Channel<(string Tenant, JsonObject Envelope, string Id)> _pending =
-        Channel.CreateBounded<(string, JsonObject, string)>(new BoundedChannelOptions(Held) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
-
-    public void Append(string tenantId, JsonObject envelope)
+    public RabbitChangeStream(Settings settings, ICertManager certManager, IHostApplicationLifetime lifetime, ILogger<RabbitChangeStream> logger)
     {
-        if (string.IsNullOrWhiteSpace(settings.BUS_LINK) || string.IsNullOrWhiteSpace(tenantId)) return;
-        // The id is the message's own from here on: a publish retried after a lost confirmation sends the same one.
-        if (!_pending.Writer.TryWrite((tenantId, envelope, Guid.NewGuid().ToString())))
-            logger.LogWarning("Change stream: {Held} events are waiting for the broker; a {Type} was dropped", Held, envelope["type"]?.ToString());
+        _settings = settings;
+        _lifetime = lifetime;
+        _logger = logger;
+        if (string.IsNullOrWhiteSpace(settings.BUS_LINK)) return;
+        certManager.TryGetCertificate(settings, out var certificate);
+        var client = WorkerGrpc.CreateEventStoreClient(settings, $"windlet-sync-changes-{Guid.NewGuid():N}", certificate);
+        _queue = new ChangeQueue(new PositionRepository(settings.ChangesPositionStreamName, "PositionSaved", client));
+    }
+
+    public void Append(Position? at, IReadOnlyList<AccountEvent> messages)
+    {
+        if (_queue is null) return;
+        if (_queue.Offer(at, messages.Where(m => !string.IsNullOrWhiteSpace(m.TenantId)).ToList()) == ChangeQueue.Offered.Dropped)
+            _logger.LogError("Change stream: {Held} events are waiting for the broker; a {Type} was dropped, and is told again once this host restarts",
+                _queue.Held, messages[0].Envelope["type"]?.ToString());
     }
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        if (string.IsNullOrWhiteSpace(settings.BUS_LINK))
+        if (_queue is null)
         {
-            logger.LogInformation("Change stream: off (no BUS_LINK)");
+            _logger.LogInformation("Change stream: off (no BUS_LINK)");
             return;
         }
         while (!stop.IsCancellationRequested)
         {
             try
             {
-                var factory = new ConnectionFactory { Uri = new Uri(settings.BUS_LINK), ClientProvidedName = "windlet-synchroniser-changes" };
+                var factory = new ConnectionFactory { Uri = new Uri(_settings.BUS_LINK), ClientProvidedName = "windlet-synchroniser-changes" };
                 await using var connection = await factory.CreateConnectionAsync(stop);
                 await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), stop);
                 await channel.QueueDeclareAsync(ChangeStreams.Name, durable: true, exclusive: false, autoDelete: false, arguments: ChangeStreams.Arguments(), cancellationToken: stop);
-                logger.LogInformation("Change stream: appending to {Stream}", ChangeStreams.Name);
-                while (await _pending.Reader.WaitToReadAsync(stop))
-                    while (_pending.Reader.TryPeek(out var next))
+                _logger.LogInformation("Change stream: appending to {Stream}, from the checkpoint {Checkpoint}", ChangeStreams.Name, _queue.Saved?.ToString() ?? "(nothing told yet)");
+                while (await _queue.Reader.WaitToReadAsync(stop))
+                    while (_queue.Reader.TryPeek(out var next))
                     {
-                        var (properties, body) = ChangeStreams.Message(next.Tenant, next.Envelope, next.Id);
-                        // Awaits the broker's confirmation: an event leaves the queue here only once the stream holds it. Mandatory: a
-                        // stream deleted under us is a returned message (an exception), so the next connection declares it again.
-                        await channel.BasicPublishAsync(string.Empty, ChangeStreams.Name, mandatory: true, basicProperties: properties, body: body, cancellationToken: stop);
-                        _pending.Reader.TryRead(out _);
+                        foreach (var (message, id) in next.Messages)
+                        {
+                            var (properties, body) = ChangeStreams.Message(message.TenantId, message.Envelope, id);
+                            // Awaits the broker's confirmation: an event leaves the queue here only once the stream holds all it tells.
+                            // Mandatory: a stream deleted under us is a returned message (an exception), so the next connection declares it again.
+                            await channel.BasicPublishAsync(string.Empty, ChangeStreams.Name, mandatory: true, basicProperties: properties, body: body, cancellationToken: stop);
+                        }
+                        _queue.Reader.TryRead(out _);
+                        if (_queue.Confirmed(next))
+                        {
+                            _logger.LogError("Change stream: the broker holds what waited, but events were dropped; stopping, so the next start tells them again");
+                            _lifetime.StopApplication();
+                            return;
+                        }
                     }
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -95,7 +118,7 @@ public sealed class RabbitChangeStream(Settings settings, ILogger<RabbitChangeSt
             catch (Exception e)
             {
                 // Logged by host only, never the link (it carries the broker's password).
-                logger.LogWarning("Change stream: the broker could not be reached or refused an event ({Reason}); trying again in 5 s", e.GetBaseException().Message);
+                _logger.LogWarning("Change stream: the broker could not be reached or refused an event ({Reason}); trying again in 5 s", e.GetBaseException().Message);
                 try { await Task.Delay(TimeSpan.FromSeconds(5), stop); } catch (OperationCanceledException) { return; }
             }
         }

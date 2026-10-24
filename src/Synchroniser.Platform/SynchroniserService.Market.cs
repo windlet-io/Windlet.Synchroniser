@@ -133,7 +133,7 @@ public partial class SynchroniserService
         doc.Applies = at;
         Indexer.Index(doc, account);
         TellOrder(doc, nameof(Market.NodeFactReportedV1));
-        if (fact is null || !LiveProcessingStarted) return;
+        if (fact is null) return;
         var envelope = (JsonObject)fact.DeepClone();
         envelope.Remove("id");
         envelope.Remove(AudienceAttribute);
@@ -147,7 +147,7 @@ public partial class SynchroniserService
             envelope["source"] = NodeSource;
             if (envelope["data"] is JsonObject told) Opaque(told);
         }
-        _changes.Append(account, envelope);
+        _changes.Append(Recorded, [new AccountEvent(account, envelope)]);
     }
 
     /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
@@ -200,15 +200,16 @@ public partial class SynchroniserService
     /// </summary>
     private void TellAccountStream(PlatformDoc order, string type, JsonObject data, DateTime at, bool toNode)
     {
-        if (!LiveProcessingStarted) return;
         var node = toNode ? order.NodeId : null;
         var sameAccount = node is not null && order.NodeTenantId == order.TenantId;
         var foreign = order.NodeTenantId is { Length: > 0 } && order.NodeTenantId != order.TenantId;
         var nodeCopy = foreign && node is not null ? (JsonObject)data.DeepClone() : null;
         if (foreign) Opaque(data);
-        _changes.Append(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false));
+        // Both copies in one append: the checkpoint moves past the event only once the broker holds both.
+        List<AccountEvent> told = [new(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false))];
         if (nodeCopy is not null)
-            _changes.Append(order.NodeTenantId!, Envelope(type, nodeCopy, order.Id, at, node, nodeOnly: true));
+            told.Add(new(order.NodeTenantId!, Envelope(type, nodeCopy, order.Id, at, node, nodeOnly: true)));
+        _changes.Append(Recorded, told);
     }
 
     /// <summary>Another account's node is opaque to the orderer: what it is told carries neither the node's name nor its device.</summary>
@@ -284,8 +285,8 @@ public partial class SynchroniserService
             if (e.State == NodeStates.Up) doc.ObservedAt = at;
             return at;
         });
-        if (doc is not null && LiveProcessingStarted)
-            _changes.Append(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false));
+        if (doc is not null)
+            _changes.Append(Recorded, [new AccountEvent(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false))]);
     }
 
     /// <summary>The node's document with the fact folded on, landed and told; null when there is none to fold onto.</summary>

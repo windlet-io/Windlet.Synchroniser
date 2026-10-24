@@ -275,25 +275,28 @@ public class MarketTests
     // ── a replay ──
 
     [Test]
-    public void A_replay_folds_the_same_documents_and_tells_nothing_on_the_stream_or_the_hub()
+    public async Task A_replay_folds_the_same_documents_and_offers_every_fact_to_the_stream_at_its_position_while_the_hub_hears_nothing_live()
     {
         var store = new FakePlatformStore();
         var hub = new FakePublisher();
         var stream = new FakeChangeStream();
         var catchingUp = new SynchroniserService(store, hub, Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
-        void Replay(object evt, string correlationId, string tenant, DateTime at)
+        Task Replay(object evt, string correlationId, string tenant, DateTime at, ulong position)
         {
             var (data, meta) = Events.Of(evt, correlationId, tenant, at);
-            catchingUp.ProcessEventAppeared(evt.GetType().Name, data, meta);
+            return catchingUp.FoldAsync(evt.GetType().Name, at, data.GetRawText(), meta.GetRawText(), at: new KurrentDB.Client.Position(position, position));
         }
 
-        Replay(new JobQueuedV1 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer, T0);
-        Replay(new JobPlacedV1 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", PlacedAt = T0 }, OrderId, Orderer, T0);
-        Replay(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host, T0);
-        Replay(new NodeStateChangedV1 { State = "up", ChangedAt = T0 }, NodeId, Host, T0);
+        await Replay(new JobQueuedV1 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer, T0, 100);
+        await Replay(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host, T0, 200);
+        await Replay(new JobPlacedV1 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", PlacedAt = T0 }, OrderId, Orderer, T0, 300);
+        await Replay(new NodeStateChangedV1 { State = "up", ChangedAt = T0 }, NodeId, Host, T0, 400);
 
         Assert.That((store[OrderId, Orderer].NodeId, store[NodeId, Host].State), Is.EqualTo(((string?)NodeId, (string?)"up")));
-        Assert.That(stream.Appended, Is.Empty, "every start replays the whole history: a stream told then would tell it all again");
+        Assert.That(stream.Positions.Select(p => p?.CommitPosition), Is.EqualTo(new ulong?[] { 100, 300, 400 }),
+            "the stream decides by its checkpoint what was told already: the projection offers each fact with where it was recorded, one append per event");
+        Assert.That(stream.Appended.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Orderer, "JobQueued"), (Orderer, "JobPlaced"), (Host, "JobPlaced"), (Host, "NodeStateChanged") }), "the placement's two copies go in the one append");
         Assert.That(hub.Told.All(t => !t.Live), Is.True);
     }
 }

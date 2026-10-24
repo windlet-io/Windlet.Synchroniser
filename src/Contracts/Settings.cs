@@ -29,6 +29,8 @@ public class Settings
 
     /// <summary>The broker the change stream (`windlet-changes`, behavioralstate/spec#124) is appended to: amqp://... Empty = no stream.</summary>
     public string BUS_LINK { get; set; } = string.Empty;
+    /// <summary>The change stream's checkpoint: the store's position of the last event the broker holds, so a restart tells on from there.</summary>
+    public string ChangesPositionStreamName { get; set; } = "windlet-changes-position";
 
     /// <summary>Comma-separated browser origins allowed to open the SignalR hub (/synchub): the site's pages.</summary>
     public string AllowedOrigins { get; set; } = "https://windlet.io,https://www.windlet.io";

@@ -39,7 +39,8 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 
 - A connection joins only the group of an account its person may see: their own (the session's subject is the account id),
   or an organisation whose `Account` document names them its owner and is not closed. Any other id joins nothing.
-- A message is told only once its document has landed, and only live: a catch-up after a restart tells nothing. Where the
+- A message is told only once its document has landed, and only live: the hub nudges the pages open now, and a page that
+  opens later reads the index, so a catch-up after a restart tells the hub nothing. Where the
   page reads by a search (the support thread), the partition is refreshed first, so the re-read sees it.
 - A message carries the account (`tenantId`), the event's name (`event`), when it applied (`applies`) and at most an id and a
   status: never the event's data, a registration's id (its device code), a user code, a key's hash, an email or a message's
@@ -93,7 +94,7 @@ sets it.
 
 ## The change stream: what the account's event stream carries
 
-Every fact of the market that a person, an agent or a node reads is appended, live only, to the RabbitMQ stream
+Every fact of the market that a person, an agent or a node reads is appended to the RabbitMQ stream
 `windlet-changes` (24 h, 512 MiB, 16 MiB segments, declared by writer and reader alike), one message per account that
 reads it: body `{tenantId, event}` with the CloudEvent (source `io.windlet.platform`, `correlationid` the order, `time` the
 event's), header `x-stream-filter-value` the account. Windlet.Api reads it filtered to the account and serves the stream
@@ -101,8 +102,15 @@ offset as the event's id. `JobQueued`, `JobPlaced`, `JobStopping`, `JobFailed`, 
 market's; a node's own facts are re-told with the order's correlation, verbatim when the node is the account's own, else with the node opaque (source `best-peer`, no `peer`, no `device`). A placement, a stop and the market's end of
 an order are addressed to the node (`windletnode` = its id); when the node is another account's, the ordering account's copy
 is not addressed and a copy kept to the node (`windletaudience: node`) goes on the node's account. Not written when
-`BUS_LINK` is empty; held in memory (10 000 at most) and retried while the broker is away. A replay after a restart tells
-nothing: what the market decided while this service was down is in the index, never on the stream.
+`BUS_LINK` is empty; held in memory (10 000 at most) and retried while the broker is away.
+
+The stream has its own checkpoint, the position stream `windlet-changes-position`: the store's position of the last event
+whose messages the broker confirmed. The replay every start makes offers each fact again, and the stream tells those after
+the checkpoint, so what the market decided while this service was down reaches the stream once it is back, in order, and
+nothing at or before the checkpoint is told twice. A message's id (`MessageId`) is made from the event's position, so one
+told again (a crash between the broker's confirmation and the saved checkpoint, a publish retried) carries the same id. An
+event dropped from a full queue stops the checkpoint there; once the broker holds what waited, the service stops, and its
+next start tells again from there.
 
 ## What the queries need that no event carries yet
 
