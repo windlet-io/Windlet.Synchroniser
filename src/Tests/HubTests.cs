@@ -97,7 +97,7 @@ public class HubTests
 
         Assert.That(Origins(new Contracts.Settings()), Is.EquivalentTo(new[] { "https://windlet.io", "https://www.windlet.io" }));
         Assert.That(Origins(Read("appsettings.json")), Is.EquivalentTo(new[] { "https://windlet.io", "https://www.windlet.io" }));
-        Assert.That(Origins(Read("appsettings.dev.json")), Is.EquivalentTo(new[] { "http://localhost:5173", "https://localhost:5173" }));
+        Assert.That(Origins(Read("appsettings.dev.json")), Is.EquivalentTo(new[] { "http://localhost:5182" }));
     }
 
     [Test]
