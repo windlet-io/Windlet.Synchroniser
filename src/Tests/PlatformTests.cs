@@ -30,6 +30,7 @@ public class PlatformTests
         _hub = new FakePublisher();
         _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log);
         _sut.StartLiveProcessing();
+        _store.MadeSearchable.Clear(); // the hand-over refreshes the index once; a test counts what its own events make searchable
     }
 
     private IEnumerable<(string TenantId, T Message)> Told<T>() => _hub.Told.Where(t => t.Message is T).Select(t => (t.TenantId, (T)t.Message));

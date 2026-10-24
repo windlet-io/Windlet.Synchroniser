@@ -77,9 +77,14 @@ public class FakeChangeStream : IChangeStream
     public List<KurrentDB.Client.Position?> Positions { get; } = [];
     /// <summary>Runs on every append: a test reads there what had happened by then.</summary>
     public Action<string, System.Text.Json.Nodes.JsonObject>? OnAppend { get; set; }
-    /// <summary>What <see cref="Tells"/> answers: by default every event is past the checkpoint.</summary>
-    public bool TellsAll { get; set; } = true;
-    public bool Tells(KurrentDB.Client.Position? at) => TellsAll;
+    /// <summary>Whether the projection told the stream it is live; <see cref="OnLive"/> runs then, for a test to read what had happened by then.</summary>
+    public bool IsLive { get; private set; }
+    public Action? OnLive { get; set; }
+    public void Live()
+    {
+        OnLive?.Invoke();
+        IsLive = true;
+    }
     public void Append(KurrentDB.Client.Position? at, IReadOnlyList<AccountEvent> messages)
     {
         Positions.Add(at);

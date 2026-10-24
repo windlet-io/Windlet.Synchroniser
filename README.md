@@ -102,15 +102,18 @@ offset as the event's id. `JobQueued`, `JobPlaced`, `JobStopping`, `JobFailed`, 
 market's; a node's own facts are re-told with the order's correlation, verbatim when the node is the account's own, else with the node opaque (source `best-peer`, no `peer`, no `device`). A placement, a stop and the market's end of
 an order are addressed to the node (`windletnode` = its id); when the node is another account's, the ordering account's copy
 is not addressed and a copy kept to the node (`windletaudience: node`) goes on the node's account. Not written when
-`BUS_LINK` is empty; held in memory (10 000 at most) and retried while the broker is away.
+`BUS_LINK` is empty; held in memory (10 000 at most once live) and retried while the broker is away.
 
 The stream has its own checkpoint, the position stream `windlet-changes-position`: the store's position of the last event
 whose messages the broker confirmed. The replay every start makes offers each fact again, and the stream tells those after
 the checkpoint, so what the market decided while this service was down reaches the stream once it is back, in order, and
-nothing at or before the checkpoint is told twice. A fact the replay tells is told once its partition is flushed and
-searchable, as a live one is. A message's id (`MessageId`) is made from the event's position, so one
+nothing at or before the checkpoint is told twice. With no checkpoint yet, the first is the store's end as that first
+start finds it (what came before was told live by the build before, or by nobody). What the replay tells waits until the projection is live (the
+hand-over flushed its writes and the index is refreshed), so a fact reaches a reader once its document is searchable, as a
+live one does. A message's id (`MessageId`) is made from the event's position, so one
 told again (a crash between the broker's confirmation and the saved checkpoint, a publish retried) carries the same id. An
-event dropped from a full queue, and every event after it, stops the checkpoint there; once the broker holds what waited,
+event dropped from a full queue (10 000 waiting once live; the replay's wait unbounded), and every event after it, stops
+the checkpoint there; once the broker holds what waited,
 the service stops, and its next start tells them again from there, in order.
 
 ## What the queries need that no event carries yet

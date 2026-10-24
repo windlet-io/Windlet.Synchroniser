@@ -65,7 +65,19 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
         if (string.IsNullOrWhiteSpace(settings.BUS_LINK)) return;
         certManager.TryGetCertificate(settings, out var certificate);
         var client = WorkerGrpc.CreateEventStoreClient(settings, $"windlet-sync-changes-{Guid.NewGuid():N}", certificate);
-        _queue = new ChangeQueue(new PositionRepository(settings.ChangesPositionStreamName, "PositionSaved", client));
+        _queue = new ChangeQueue(new PositionRepository(settings.ChangesPositionStreamName, "PositionSaved", client), storeEnd: () => StoreEnd(client));
+    }
+
+    /// <summary>The position of the store's last event, the start for a checkpoint not saved yet (an empty store: its start).</summary>
+    private static Position StoreEnd(KurrentDBClient client)
+    {
+        async Task<Position> Last()
+        {
+            await foreach (var e in client.ReadAllAsync(Direction.Backwards, Position.End, maxCount: 1))
+                if (e.OriginalPosition is { } position) return position;
+            return Position.Start;
+        }
+        return Last().GetAwaiter().GetResult();
     }
 
     public void Append(Position? at, IReadOnlyList<AccountEvent> messages)
@@ -81,7 +93,7 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
 
     private bool _dropping;
 
-    public bool Tells(Position? at) => _queue?.Tells(at) ?? false;
+    public void Live() => _queue?.Open();
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -94,11 +106,16 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
         {
             try
             {
+                // Read before the first await, so while the host starts and before the projection does: a first checkpoint is
+                // the store's end as this host found it.
+                _ = _queue.Saved;
                 var factory = new ConnectionFactory { Uri = new Uri(_settings.BUS_LINK), ClientProvidedName = "windlet-synchroniser-changes" };
                 await using var connection = await factory.CreateConnectionAsync(stop);
                 await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), stop);
                 await channel.QueueDeclareAsync(ChangeStreams.Name, durable: true, exclusive: false, autoDelete: false, arguments: ChangeStreams.Arguments(), cancellationToken: stop);
                 _logger.LogInformation("Change stream: appending to {Stream}, from the checkpoint {Checkpoint}", ChangeStreams.Name, _queue.Saved?.ToString() ?? "(nothing told yet)");
+                // Nothing goes before the projection is live: what the replay told waits until its documents are searchable.
+                await _queue.Opened.WaitAsync(stop);
                 while (await _queue.Reader.WaitToReadAsync(stop))
                     while (_queue.Reader.TryPeek(out var next))
                     {

@@ -34,6 +34,36 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         _dataReader = dataReader;
         _publisherService = publisherService;
         _changes = changes ?? NoChangeStream.Instance;
+        LiveProcessingHandler += (_, _) => OpenTheStreamOnceSearchable();
+    }
+
+    /// <summary>
+    /// The hand-over to live flushed the catch-up's writes (WithNoDelay): once none is held, the index is refreshed and the change
+    /// stream sends what the replay told, so a node that hears a fact and reads its order at once finds it. Writes Elasticsearch
+    /// did not take at the hand-over hold the stream until a flush takes them.
+    /// </summary>
+    private void OpenTheStreamOnceSearchable()
+    {
+        if (Indexer is IFlushSignalling { PendingWrites: > 0 } held)
+        {
+            void Drained()
+            {
+                if (held.PendingWrites > 0) return;
+                held.FlushSucceeded -= Drained;
+                Open();
+            }
+            held.FlushSucceeded += Drained;
+            Drained(); // a pass that ended between the check and the subscription
+            return;
+        }
+        Open();
+
+        void Open()
+        {
+            try { Indexer.WaitForIndex(null); }
+            catch (Exception e) { Logger.LogError("The index could not be refreshed before the change stream opened ({Reason}); it is searchable within its refresh interval", e.GetBaseException().Message); }
+            _changes.Live();
+        }
     }
 
     protected override Dictionary<string, Action<JsonElement, JsonElement>> CreateHandlers() => new()

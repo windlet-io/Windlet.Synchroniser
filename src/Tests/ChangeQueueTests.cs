@@ -28,9 +28,20 @@ public class ChangeQueueTests
     }
 
     [Test]
-    public void With_nothing_told_yet_every_event_is_told()
+    public void With_no_checkpoint_yet_the_stream_starts_at_the_store_s_end_and_saves_it_so_the_history_is_not_told_again()
     {
-        var queue = new ChangeQueue(new FakePositions());
+        var positions = new FakePositions();
+        var queue = new ChangeQueue(positions, storeEnd: () => At(500));
+
+        Assert.That(new[] { queue.Offer(At(400), Told("a")), queue.Offer(At(500), Told("a")), queue.Offer(At(501), Told("a")) },
+            Is.EqualTo(new[] { ChangeQueue.Offered.AlreadyTold, ChangeQueue.Offered.AlreadyTold, ChangeQueue.Offered.Queued }));
+        Assert.That((queue.Saved, positions.Saves.Count), Is.EqualTo(((Position?)At(500), 1)), "saved once, so the next start reads it");
+    }
+
+    [Test]
+    public void With_no_checkpoint_and_an_empty_store_every_event_is_told()
+    {
+        var queue = new ChangeQueue(new FakePositions(), storeEnd: () => Position.Start);
 
         Assert.That(queue.Offer(At(1), Told("a")), Is.EqualTo(ChangeQueue.Offered.Queued));
         Assert.That(queue.Saved, Is.Null);
@@ -81,6 +92,7 @@ public class ChangeQueueTests
     {
         var positions = new FakePositions();
         var queue = new ChangeQueue(positions, held: 1);
+        queue.Open();
 
         Assert.That(queue.Offer(At(100), Told("a")), Is.EqualTo(ChangeQueue.Offered.Queued));
         Assert.That(queue.Offer(At(200), Told("a")), Is.EqualTo(ChangeQueue.Offered.Dropped));
@@ -94,22 +106,27 @@ public class ChangeQueueTests
     public void After_a_drop_no_later_event_is_queued_so_the_stream_never_holds_one_out_of_order()
     {
         var queue = new ChangeQueue(new FakePositions(), held: 1);
+        queue.Open();
 
         queue.Offer(At(100), Told("a"));
         queue.Offer(At(200), Told("a"));
         queue.Reader.TryRead(out _);
 
         Assert.That(queue.Offer(At(300), Told("a")), Is.EqualTo(ChangeQueue.Offered.Dropped), "300 told before the dropped 200 would put the stream out of order");
-        Assert.That(queue.Tells(At(300)), Is.False);
         Assert.That(queue.Reader.Count, Is.Zero);
     }
 
     [Test]
-    public void It_tells_an_event_after_the_checkpoint_and_not_one_at_or_before_it()
+    public void What_the_replay_queues_waits_for_the_projection_to_go_live_and_is_never_dropped_for_it()
     {
-        var queue = new ChangeQueue(new FakePositions { Stored = At(200) });
+        var queue = new ChangeQueue(new FakePositions(), held: 1);
 
-        Assert.That(new[] { queue.Tells(At(100)), queue.Tells(At(200)), queue.Tells(At(201)), queue.Tells(null) }, Is.EqualTo(new[] { false, false, true, true }));
+        Assert.That(new[] { queue.Offer(At(100), Told("a")), queue.Offer(At(200), Told("a")) }, Is.EqualTo(new[] { ChangeQueue.Offered.Queued, ChangeQueue.Offered.Queued }),
+            "the replay's facts are what was decided while this host was down: all of them wait");
+        Assert.That(queue.Opened.IsCompleted, Is.False);
+
+        queue.Open();
+        Assert.That((queue.Opened.IsCompleted, queue.Reader.Count), Is.EqualTo((true, 2)));
     }
 
     [Test]

@@ -20,8 +20,8 @@ public interface IChangeStream
     /// </summary>
     void Append(Position? at, IReadOnlyList<AccountEvent> messages);
 
-    /// <summary>Whether an event recorded at <paramref name="at"/> would be told now: a replay makes its documents searchable first only then. Fails as <see cref="Append"/> does.</summary>
-    bool Tells(Position? at);
+    /// <summary>The projection is live and what its catch-up wrote is searchable: what the replay appended goes now, and from here on each fact as it is appended.</summary>
+    void Live();
 }
 
 /// <summary>One message of the stream: the account it is told to and the CloudEvent (no id in it: a reader names it by the stream's offset).</summary>
@@ -32,5 +32,5 @@ public sealed class NoChangeStream : IChangeStream
 {
     public static readonly NoChangeStream Instance = new();
     public void Append(Position? at, IReadOnlyList<AccountEvent> messages) { }
-    public bool Tells(Position? at) => false;
+    public void Live() { }
 }

@@ -301,21 +301,19 @@ public class MarketTests
     }
 
     [Test]
-    public async Task A_replayed_fact_past_the_checkpoint_is_told_only_once_its_partition_is_flushed_and_searchable_and_one_before_it_flushes_nothing()
+    public async Task The_stream_hears_the_projection_is_live_only_once_the_index_is_refreshed_and_not_while_it_catches_up()
     {
         var store = new FakePlatformStore();
         var stream = new FakeChangeStream();
         var catchingUp = new SynchroniserService(store, new FakePublisher(), Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
-        var atAppend = new List<(int Flushed, int Searchable)>();
-        stream.OnAppend = (_, _) => atAppend.Add((store.Flushed.Count(t => t == Orderer), store.MadeSearchable.Count(t => t == Orderer)));
+        var refreshedByThen = -1;
+        stream.OnLive = () => refreshedByThen = store.MadeSearchable.Count;
         var (data, meta) = Events.Of(new JobQueuedV1 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer, T0);
 
-        stream.TellsAll = false;
-        await catchingUp.FoldAsync(nameof(JobQueuedV1), T0, data.GetRawText(), meta.GetRawText(), at: new KurrentDB.Client.Position(100, 100));
-        Assert.That(store.Flushed, Is.Empty, "a fact the stream already holds costs the catch-up no flush");
-
-        stream.TellsAll = true;
         await catchingUp.FoldAsync(nameof(JobQueuedV1), T0, data.GetRawText(), meta.GetRawText(), at: new KurrentDB.Client.Position(300, 300));
-        Assert.That(atAppend.Last(), Is.EqualTo((1, 1)), "flushed, then made searchable, before the stream heard it");
+        Assert.That((stream.Appended.Count, stream.IsLive), Is.EqualTo((1, false)), "the replay's fact is appended, and waits: its document is still in the catch-up's buffer");
+
+        catchingUp.StartLiveProcessing();
+        Assert.That((stream.IsLive, refreshedByThen), Is.EqualTo((true, 1)), "the hand-over flushed the buffer; the index is refreshed, then the stream sends");
     }
 }

@@ -8,13 +8,18 @@ namespace Windlet.Synchroniser.Core;
 /// What the change stream holds and what waits for the broker, and its checkpoint: the store's position of the last event whose
 /// messages the broker confirmed, saved to its own position stream. An event at or before the checkpoint (a replay, a
 /// resubscription) is not told again; one after it is queued, replay or live, so a restart tells on from where telling stopped.
-/// A message's id is made from the event's position, so one told again after a crash (between the broker's confirmation and
-/// the saved checkpoint) carries the same id.
-/// The queue holds <see cref="Held"/> events at most: one more is dropped, and so is every event after it, and the checkpoint
-/// stops there, so the next start tells them again in order; <see cref="Confirmed"/> says when the queue has drained after a
-/// drop, the moment for the host to restart.
+/// What the replay queues waits for <see cref="Open"/>, the projection live (its catch-up writes flushed and searchable), so a
+/// node that hears a fact and reads its order at once finds it. A message's id is made from the event's position, so one told
+/// again after a crash (between the broker's confirmation and the saved checkpoint) carries the same id.
+/// With no checkpoint yet, <c>storeEnd</c> (the position of the store's last event) is the first one, saved: a stream starts at
+/// the end of the history it was not there for (a build that told live only told it then), so its first start does not tell
+/// the whole history again.
+/// Once open, the queue holds <see cref="Held"/> events at most (the replay's are what the market decided while this host was
+/// down, and wait unbounded): one more is dropped, and so is every event after it, and the checkpoint stops there, so the next
+/// start tells them again in order; <see cref="Confirmed"/> says when the queue has drained after a drop, the moment for the
+/// host to restart.
 /// </summary>
-public sealed class ChangeQueue(IPositionRepository checkpoint, int held = ChangeQueue.DefaultHeld)
+public sealed class ChangeQueue(IPositionRepository checkpoint, int held = ChangeQueue.DefaultHeld, Func<Position>? storeEnd = null)
 {
     public const int DefaultHeld = 10_000;
 
@@ -24,7 +29,8 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
     public enum Offered { Queued, AlreadyTold, Dropped, Nothing }
 
     private readonly object _lock = new();
-    private readonly Channel<Item> _pending = Channel.CreateBounded<Item>(new BoundedChannelOptions(held) { SingleReader = true });
+    private readonly Channel<Item> _pending = Channel.CreateUnbounded<Item>();
+    private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _read;
     // The last event queued or confirmed: what is at or before it is not queued again.
     private Position? _told;
@@ -32,6 +38,12 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
 
     public int Held => held;
     public ChannelReader<Item> Reader => _pending.Reader;
+
+    /// <summary>Completes once the projection is live: the writer sends nothing before.</summary>
+    public Task Opened => _open.Task;
+
+    /// <summary>The projection is live and what it wrote is searchable: what the replay queued may go.</summary>
+    public void Open() => _open.TrySetResult();
 
     /// <summary>The checkpoint as saved when this host started (null: nothing told yet), read once.</summary>
     public Position? Saved
@@ -47,16 +59,6 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
     }
     private Position? _saved;
 
-    /// <summary>Whether an event recorded at <paramref name="at"/> would be queued now (it is after what was told, and nothing was dropped).</summary>
-    public bool Tells(Position? at)
-    {
-        lock (_lock)
-        {
-            Read();
-            return !_dropped && !(at is { } position && _told is { } told && position <= told);
-        }
-    }
-
     public Offered Offer(Position? at, IReadOnlyList<AccountEvent> messages)
     {
         if (messages.Count == 0) return Offered.Nothing;
@@ -66,13 +68,13 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
             if (at is { } position && _told is { } told && position <= told) return Offered.AlreadyTold;
             // After a drop nothing more is queued: an event told after the dropped one would put the stream out of order, and the
             // next start tells them all again from the checkpoint.
-            if (_dropped) return Offered.Dropped;
-            var ids = messages.Select((m, i) => (m, at is { } p ? $"{p.CommitPosition}-{p.PreparePosition}-{i}" : Guid.NewGuid().ToString())).ToList();
-            if (!_pending.Writer.TryWrite(new Item(at, ids)))
+            if (_dropped || (_open.Task.IsCompleted && _pending.Reader.Count >= held))
             {
                 _dropped = true;
                 return Offered.Dropped;
             }
+            var ids = messages.Select((m, i) => (m, at is { } p ? $"{p.CommitPosition}-{p.PreparePosition}-{i}" : Guid.NewGuid().ToString())).ToList();
+            _pending.Writer.TryWrite(new Item(at, ids));
             if (at is not null) _told = at;
             return Offered.Queued;
         }
@@ -94,6 +96,11 @@ public sealed class ChangeQueue(IPositionRepository checkpoint, int held = Chang
         try
         {
             if (checkpoint.TryGet(out var saved) && saved != Position.Start) _saved = _told = saved;
+            else if (storeEnd?.Invoke() is { } end && end != Position.Start)
+            {
+                checkpoint.Set(end);
+                _saved = _told = end;
+            }
         }
         catch (Exception e)
         {
