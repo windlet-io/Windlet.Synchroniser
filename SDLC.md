@@ -63,9 +63,10 @@
      changed after the review is reviewed again, for what is new. The local gate then runs on the head that is pushed.
 - **The push is the release**: `git push origin main`, a fast-forward. The first push of this repository is on the
   owner's word.
-- CI (`.github/workflows/ci.yaml`) runs the gate on every push to `main` and builds the image
-  `windlet-synchroniser:<sha>` from `src/Synchroniser/Dockerfile`, without pushing it. Publishing the image and the IaC
-  pull request come when the platform has a place to run.
+- CI (`.github/workflows/ci.yaml`) runs the gate on every push to `main`, then builds the image
+  `ghcr.io/amarcode-studios/windlet-synchroniser:<sha>`, pushes it to GHCR and opens the pull request on DotQuant.Iac
+  that moves `upcloud/windlet/synchroniser/base/deployment.yaml` to it. The owner merges that pull request and Argo CD
+  deploys it to the `windlet` namespace.
 
 ## 5. Verify, then close the loop
 

@@ -28,8 +28,47 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The image builds on every push; publishing it and the IaC pull request come when the platform has a place to run.
-      - name: Build the image
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_PAT }}
+
+      - name: Build and push the image
         run: |
           REPO_OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          docker build -f src/Synchroniser/Dockerfile -t ghcr.io/${REPO_OWNER_LC}/windlet-synchroniser:${{ github.sha }} .
+          IMAGE=ghcr.io/${REPO_OWNER_LC}/windlet-synchroniser:${{ github.sha }}
+          docker build -f src/Synchroniser/Dockerfile -t $IMAGE .
+          docker push $IMAGE
+
+  update-iac:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout IaC repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.IAC_REPO }}
+          token: ${{ secrets.IAC_PAT }}
+          ref: ${{ secrets.IAC_BRANCH }}
+
+      - name: Update the image in deployment.yaml
+        run: |
+          REPO_OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          FILE=upcloud/windlet/synchroniser/base/deployment.yaml
+          sed -i 's|^\([[:space:]]*\)image:.*|\1image: ghcr.io/'"$REPO_OWNER_LC"'/windlet-synchroniser:'"${{ github.sha }}"'|g' $FILE
+          grep 'image:' $FILE
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.IAC_PAT }}
+          commit-message: "Update Windlet Synchroniser image to ${{ github.sha }}"
+          branch: update-windlet-synchroniser-image-${{ github.sha }}
+          base: ${{ secrets.IAC_BRANCH }}
+          title: "Update Windlet Synchroniser image to ${{ github.sha }}"
+          body: "Automated update of the Windlet Synchroniser image tag to ${{ github.sha }}"
+          committer: github-actions[bot] <github-actions[bot]@users.noreply.github.com>
+          author: github-actions[bot] <github-actions[bot]@users.noreply.github.com>
+          signoff: true
