@@ -112,15 +112,15 @@ rows marked so are what its reader will query then. Every search is filtered on 
 
 | The API needs | It reads |
 |---|---|
-| `TryGetAccountAsync(tenant)`: get-account, and the key gate | GET `_id` `{tenant}:{tenant}`, `docType` Account; the gate opens with a key when the Account's `keyHash` equals its hash and `closedAt` is null |
+| `TryGetAccountAsync(tenant)`: get-account, and the key gate | GET `_id` `{tenant}:{tenant}`, `docType` Account; the gate opens with a key when the Account's `keyHash` equals its hash and `closedAt` is null; its `applies` (the instant of its last change) tells the token endpoint a fold that has not reached a claim from an account that moved past it |
 | `TryFindTenantByApiKeyHashAsync(hash)`: the tenants root, the token endpoint's settle | a search across partitions: `docType` Account, `keyHash.keyword` = hash, no `closedAt`; the answer is the one `partition` the hits name (none, or more than one: no answer), confirmed by a GET of that Account |
 | `TryGetRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` Registration; its `connection` and `credentialLifetime` are the token answer's name and the key's lifetime |
 | `TryGetPendingRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` Registration, `userCode.keyword` = the normalised code (or, for an 8-symbol one, its `XXXX-XXXX` form), `status.keyword` pending (expired is derived from `expiresAt`) |
-| a node's key (spec#127) | `docType` Node, `keyHash.keyword` = hash in the tenant's partition |
+| a node's key (spec#127) | `docType` Node, `keyHash.keyword` = hash in the tenant's partition; for the tenants root, the same search across partitions, the answer the Node's `partition` |
 | get-orders (`phase`, `limit`), get-workloads (spec#127) | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
 | get-usage (spec#127) | the tenant's orders: those with a `startedAt` for the jobs and `spent` (to `endedAt`, or now while live; `outcome` lost = end inferred), and the live ones for `held` (what is left of `deadlineSeconds` at `pricePerSecond`, the whole deadline for one not started yet); the cap: the Account's `capAmount`/`capCurrency` when set, else the API's default (today `Fake.CapAmount` and the menu's currency) |
 | get-nodes (spec#127) | `docType` Node in the tenant's partition |
-| get-node (spec#127) | the Node by `name.keyword` in the tenant's partition, then its workloads: `docType` Order, `nodeId.keyword` = the node's id, **across partitions** (the one read that is not held to one; the holder is the order's `partition`, shown opaque to another account) |
+| get-node (spec#127) | the Node by `name.keyword` in the tenant's partition, then its workloads: `docType` Order, `nodeId.keyword` = the node's id, **across partitions** (like the key searches, not held to one; the holder is the order's `partition`, shown opaque to another account) |
 | get-menu | not a projection: the menu is the API's configuration |
 
 Every order view also returns `cloud` (the Order's `cloud`, `windlet` for Windlet's own market). Field names are camelCase
