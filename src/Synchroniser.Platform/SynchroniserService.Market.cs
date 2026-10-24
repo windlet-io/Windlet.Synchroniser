@@ -24,7 +24,7 @@ public partial class SynchroniserService
     public const string NodeAttribute = "windletnode";
     public const string AudienceAttribute = "windletaudience";
 
-    /// <summary>The market's reason when the node that ran an order was lost (Windlet.Market's MarketClock.NodeLost): the order's outcome is lost.</summary>
+    /// <summary>The market's reason when the node that ran an order was lost (Windlet.Market's Ordering.NodeLostReason): the order's outcome is lost.</summary>
     public const string NodeLostReason = "the node that ran it was lost";
 
     // ── Order (Ordering, the ordering account's partition, id = the order id) ──
