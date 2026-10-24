@@ -15,8 +15,9 @@ public interface IChangeStream
 {
     /// <summary>
     /// The messages one event tells (one per account it is told to), the event recorded at <paramref name="at"/> in the store
-    /// (null: not read off the store). An event at or before the checkpoint is not told again. Never waits; fails only with
-    /// <see cref="StoreUnavailableException"/> while the checkpoint cannot be read, so the fold is tried again.
+    /// (null: not read off the store). An event at or before the checkpoint is not told again. Never waits on the broker; until
+    /// the checkpoint has been read once it reads it (and waits on the store for that), and fails only with
+    /// <see cref="StoreUnavailableException"/> while it cannot, so the fold is tried again.
     /// </summary>
     void Append(Position? at, IReadOnlyList<AccountEvent> messages);
 

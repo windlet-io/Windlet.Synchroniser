@@ -63,10 +63,23 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
         _lifetime = lifetime;
         _logger = logger;
         if (string.IsNullOrWhiteSpace(settings.BUS_LINK)) return;
+        if (string.IsNullOrWhiteSpace(settings.ChangesPositionStreamName))
+            throw new InvalidOperationException("ChangesPositionStreamName is not set: the change stream has nowhere to keep its checkpoint");
         certManager.TryGetCertificate(settings, out var certificate);
         var client = WorkerGrpc.CreateEventStoreClient(settings, $"windlet-sync-changes-{Guid.NewGuid():N}", certificate);
         // The position repository reaches the store when it is made: on the first read, never while the host starts.
-        _queue = new ChangeQueue(() => new PositionRepository(settings.ChangesPositionStreamName, "PositionSaved", client), storeEnd: () => StoreEnd(client));
+        _queue = new ChangeQueue(() => Checkpoints(settings.ChangesPositionStreamName, client), storeEnd: () => StoreEnd(client));
+    }
+
+    /// <summary>
+    /// The position stream, kept to its last position ($maxCount 1) before the repository is made: the repository sets that too
+    /// but carries on when the store does not answer, and the stream would then keep every position this host saves. A store
+    /// that does not answer fails this, so the read is tried again.
+    /// </summary>
+    private static IPositionRepository Checkpoints(string stream, KurrentDBClient client)
+    {
+        client.SetStreamMetadataAsync(stream, StreamState.Any, new StreamMetadata(maxCount: 1)).GetAwaiter().GetResult();
+        return new PositionRepository(stream, "PositionSaved", client);
     }
 
     /// <summary>The position of the store's last event, the start for a checkpoint not saved yet (an empty store: its start).</summary>

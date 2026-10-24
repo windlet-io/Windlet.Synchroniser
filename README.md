@@ -110,9 +110,10 @@ the checkpoint, so what the market decided while this service was down reaches t
 nothing at or before the checkpoint is told twice. With no checkpoint yet, the first is the store's end as that first
 start finds it (what came before was told live by the build before, or by nobody). What the replay tells waits until the projection is live (the
 hand-over flushed its writes and the index is refreshed), so a fact reaches a reader once its document is searchable, as a
-live one does. A message's id (`MessageId`) is made from the event's position, so one
-told again (a stop within a second of the broker's confirmation, as the checkpoint is saved every second; a publish
-retried) carries the same id. An
+live one does. A fact may be told twice: a stop within a second of the broker's confirmation
+(the checkpoint is saved every second) or a publish retried after a lost confirmation appends it again, at a new offset,
+which is the id Windlet.Api's reader gives it; the message's own id (`MessageId`, made from the event's position) is the
+same both times. An
 event dropped from a full queue (10 000 waiting once live; the replay's wait unbounded), and every event after it, stops
 the checkpoint there; once the broker holds what waited,
 the service stops, and its next start tells them again from there, in order.
