@@ -19,6 +19,8 @@ public partial class SynchroniserService
 {
     /// <summary>The source of every fact the platform tells itself; a node's own facts keep the node's source.</summary>
     public const string EventSource = "io.windlet.platform";
+    /// <summary>The source a node's fact carries on another account's stream: told by a node, not by which one.</summary>
+    public const string NodeSource = "best-peer";
     public const string NodeAttribute = "windletnode";
     public const string AudienceAttribute = "windletaudience";
 
@@ -139,6 +141,11 @@ public partial class SynchroniserService
         envelope["correlationid"] = doc.Id;
         envelope["time"] ??= at.ToString("O");
         if (doc.NodeId is { } node && doc.NodeTenantId == doc.TenantId) envelope[NodeAttribute] = node;
+        else if (doc.NodeTenantId is { Length: > 0 })
+        {
+            envelope["source"] = NodeSource;
+            if (envelope["data"] is JsonObject told) Opaque(told);
+        }
         _changes.Append(account, envelope);
     }
 
@@ -187,16 +194,27 @@ public partial class SynchroniserService
 
     /// <summary>
     /// One of the platform's own facts on the ordering account's stream; with <paramref name="toNode"/>, addressed to the node the
-    /// order is placed on: by its id there when the node is that account's own, else in a copy on the node's account kept to it.
+    /// order is placed on: by its id there when the node is that account's own, else in a copy on the node's account kept to it,
+    /// and the orderer's copy names neither that node nor its device.
     /// </summary>
     private void TellAccountStream(PlatformDoc order, string type, JsonObject data, DateTime at, bool toNode)
     {
         if (!LiveProcessingStarted) return;
         var node = toNode ? order.NodeId : null;
         var sameAccount = node is not null && order.NodeTenantId == order.TenantId;
+        var foreign = order.NodeTenantId is { Length: > 0 } && order.NodeTenantId != order.TenantId;
+        var nodeCopy = foreign && node is not null ? (JsonObject)data.DeepClone() : null;
+        if (foreign) Opaque(data);
         _changes.Append(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false));
-        if (node is not null && !sameAccount && order.NodeTenantId is { Length: > 0 } nodeAccount)
-            _changes.Append(nodeAccount, Envelope(type, (JsonObject)data.DeepClone(), order.Id, at, node, nodeOnly: true));
+        if (nodeCopy is not null)
+            _changes.Append(order.NodeTenantId!, Envelope(type, nodeCopy, order.Id, at, node, nodeOnly: true));
+    }
+
+    /// <summary>Another account's node is opaque to the orderer: what it is told carries neither the node's name nor its device.</summary>
+    private static void Opaque(JsonObject told)
+    {
+        told.Remove("peer");
+        told.Remove("device");
     }
 
     private static JsonObject Envelope(string type, JsonObject data, string correlationId, DateTime at, string? node, bool nodeOnly)

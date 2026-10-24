@@ -52,7 +52,7 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
 | `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's | queued, placed, a stop asked, pulling, started, ended |
-| `NodeChanged` (`node` id, `state`) | the operator | registered, key replaced or revoked, readings, up, lost |
+| `NodeChanged` (`node` name, `state`) | the operator | registered, key replaced or revoked, readings, up, lost |
 
 Settings: `AllowedOrigins` (the site's
 pages: `https://windlet.io`, `https://www.windlet.io`; the dev server on the testbed), `HankoIssuer`, `HankoAudience`

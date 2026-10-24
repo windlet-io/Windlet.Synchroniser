@@ -12,6 +12,10 @@ repository's own that it holds every change to, and what its reviewer reads with
 - Every state change is told: a fold that changed a document tells the owning account's group on the hub (`/synchub`) once
   the document has landed, ids and a status only, never data and never a secret. The hub opens an account's group only to a
   Hanko session that may see that account.
+- The market's facts are told a second time, as data, on the change stream (`IChangeStream`, the RabbitMQ stream
+  `windlet-changes` the API serves as the account's events), live only and once the document is searchable: what a node
+  must act on is addressed to it, and another account's node is opaque to the orderer (no node name, no device, the
+  source `best-peer`).
 - ONE document class (`PlatformDoc`), flat, in ONE index every account shares; an entity is a `DocType` value and the
   fields it needs, never a second class or a second index without the reason written in the README. Every document lives
   in a partition (the account, or `platform-001` for what belongs to nobody yet) and is stored under `{partition}:{id}`.

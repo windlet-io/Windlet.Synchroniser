@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-How Windlet is built and shipped is [`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md), the one lifecycle of the five
+How Windlet is built and shipped is [`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md), the one lifecycle of the six
 Windlet repositories, with the local testbed `Windlet.Api/TESTBED.md`; this repository's own rules are
 [`.github/instructions/general.instructions.md`](.github/instructions/general.instructions.md). Read both before changing anything, and keep them the current rule when a change moves the process. What the projector is, what it
 projects and how to run it is [`README.md`](README.md). In short:
@@ -32,7 +32,10 @@ projects and how to run it is [`README.md`](README.md). In short:
   `_publisherService.PublishToTenant(account, message, LiveProcessingStarted)` to the owning account's group (a message type in
   `Core/IPublishService.cs`; the type's name is the SignalR method the page listens for). Ids, a status, the event's name and
   when, nothing else (`PlatformTests` pins the message types' properties); where the page reads by a search, the partition is
-  made searchable first (`Indexer.WaitForIndex`, live only). A refusal or a gap tells nothing. The hub (`Hubs/WindletHub.cs`)
+  made searchable first (`Indexer.WaitForIndex`, live only). A refusal or a gap tells nothing. The market's facts are
+  also told as data on the change stream (`IChangeStream`, `windlet-changes`, live only): what a node must act on is
+  addressed to it (`windletnode`, and `windletaudience: node` on another account's copy), and the orderer's copy of a
+  fact about another account's node names neither the node nor its device. The hub (`Hubs/WindletHub.cs`)
   joins a connection only to its own account's group or an organisation it owns; never widen it without a test.
 - Every read a fold depends on goes through the store (`TryGet`, `Find`), the write buffer first: never `MyElasticClient`
   around it. `CatchUpFrom` is 0 everywhere: every start replays the whole history.

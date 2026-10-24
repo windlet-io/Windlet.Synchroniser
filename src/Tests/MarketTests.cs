@@ -138,8 +138,13 @@ public class MarketTests
             Assert.That(placed[0].Envelope["windletnode"], Is.Null, "the orderer's stream never addresses another account's node");
             Assert.That(placed[1].Envelope["windletnode"]!.GetValue<string>(), Is.EqualTo(NodeId));
             Assert.That(placed[1].Envelope["windletaudience"]!.GetValue<string>(), Is.EqualTo("node"), "kept to the node's credential: the host's person and agent never read the order");
+            Assert.That((placed[0].Envelope["data"]!["peer"], placed[0].Envelope["data"]!["device"]), Is.EqualTo(((JsonNode?)null, (JsonNode?)null)),
+                "another account's node is opaque to the orderer: neither its name nor its device");
+            Assert.That(placed[1].Envelope["data"]!["peer"]!.GetValue<string>(), Is.EqualTo("lab-a"), "the node's own copy names it");
         });
         Assert.That(_hub.Told.Where(t => t.Message is OrderChanged).Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Orderer, Host }), "the operator's get-node lists it");
+        Send(new JobStoppingV1 { Reason = "stopped by its client", AskedAt = T0.AddSeconds(9) }, OrderId, Orderer, T0.AddSeconds(9));
+        Assert.That(Told("JobStopping")[0].Envelope["data"]!["peer"], Is.Null);
     }
 
     [Test]
@@ -174,6 +179,8 @@ public class MarketTests
         Fact("JobStarted", "f-2");
         var started = Told("JobStarted").Single();
         Assert.That((started.TenantId, started.Envelope["windletnode"]), Is.EqualTo((Orderer, (JsonNode?)null)));
+        Assert.That((started.Envelope["source"]!.GetValue<string>(), started.Envelope["data"]!["peer"], started.Envelope["data"]!["job"]!.GetValue<string>()),
+            Is.EqualTo(("best-peer", (JsonNode?)null, "job-7")), "the fact is told, the node that told it is not named");
     }
 
     [Test]
