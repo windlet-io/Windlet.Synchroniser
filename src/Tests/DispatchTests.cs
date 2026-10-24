@@ -118,6 +118,7 @@ public class DispatchTests
     {
         var (data, metadata) = Recorded(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
         Assert.That(await _sut.FoldAsync("ProjectStartedV1", T0, data, metadata), Is.False, "Sudio's events are not Windlet's");
+        Assert.That(await _sut.FoldAsync("NodeReadingsReportedV1", T0, data, metadata), Is.False, "a node's readings are telemetry: older ones in history fold nothing");
         Assert.That(await _sut.FoldAsync(nameof(IndividualOnboardedV1), T0, data, " "), Is.False);
         Assert.That(Account(), Is.Null);
     }

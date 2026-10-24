@@ -247,7 +247,7 @@ public partial class SynchroniserService
         var doc = new PlatformDoc
         {
             Id = ctx.CorrelationId, DocType = DocTypes.Node, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
-            Name = e.Name, State = NodeStates.Registered, KeyHash = e.KeyHash, KeyLabel = e.Name, KeyCreatedAt = at, RegisteredAt = at, DevicesJson = "[]"
+            Name = e.Name, State = NodeStates.Registered, KeyHash = e.KeyHash, KeyLabel = e.Name, KeyCreatedAt = at, RegisteredAt = at
         };
         Indexer.Index(doc, account);
         TellNode(doc, nameof(Market.NodeRegisteredV1));
@@ -267,14 +267,6 @@ public partial class SynchroniserService
             return doc.KeyRevokedAt.Value;
         });
 
-    private void HandleNodeReadingsReportedV1(JsonElement data, JsonElement metadata) =>
-        FoldNode<Market.NodeReadingsReportedV1>(data, metadata, (doc, e, ctx) =>
-        {
-            var at = At(e.ObservedAt, ctx);
-            doc.Driver = Text(e.Driver) ?? doc.Driver; doc.DevicesJson = e.Devices; doc.ObservedAt = at;
-            return at;
-        });
-
     /// <summary>Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state.</summary>
     private void HandleNodeStateChangedV1(JsonElement data, JsonElement metadata)
     {
@@ -282,7 +274,6 @@ public partial class SynchroniserService
         {
             var at = At(e.ChangedAt, ctx);
             doc.State = e.State;
-            if (e.State == NodeStates.Up) doc.ObservedAt = at;
             return at;
         });
         if (doc is not null)

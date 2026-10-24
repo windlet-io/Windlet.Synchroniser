@@ -147,13 +147,9 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? StoppingSince { get; set; }
 
     // ── Node (operator's partition, id = the node id) ──
-    /// <summary>registered (never heard yet) | up (readings recent) | lost (silent past the bound).</summary>
+    /// <summary>registered (never up yet) | up | lost (silent past the bound). Its driver, devices and when it was last heard are
+    /// Windlet.Telemetry's, in its own index.</summary>
     public string? State { get; set; }
-    public string? Driver { get; set; }
     public DateTime? RegisteredAt { get; set; }
-    /// <summary>When the node was last heard as a fact: its readings as recorded (on a change, else once a bound), or its coming up.</summary>
-    public DateTime? ObservedAt { get; set; }
-    /// <summary>The devices as the node last reported them: best-peer's get-hardware-state devices, a JSON array (flat).</summary>
-    public string? DevicesJson { get; set; }
     public DateTime? KeyRevokedAt { get; set; }
 }

@@ -232,15 +232,14 @@ public class MarketTests
     // ── a node ──
 
     [Test]
-    public void A_node_is_folded_in_its_operators_partition_with_its_keys_hash_and_comes_up_with_its_readings()
+    public void A_node_is_folded_in_its_operators_partition_with_its_keys_hash_and_comes_up()
     {
         Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host);
-        Assert.That((Node().DocType, Node().Name, Node().State, Node().KeyHash, Node().RegisteredAt, Node().DevicesJson),
-            Is.EqualTo((DocTypes.Node, (string?)"lab-a", (string?)"registered", (string?)new string('a', 64), (DateTime?)T0, (string?)"[]")));
+        Assert.That((Node().DocType, Node().Name, Node().State, Node().KeyHash, Node().RegisteredAt),
+            Is.EqualTo((DocTypes.Node, (string?)"lab-a", (string?)"registered", (string?)new string('a', 64), (DateTime?)T0)));
 
         Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
-        Send(new NodeReadingsReportedV1 { Driver = "560.35", Devices = "[{\"id\":\"gpu-0\"}]", ObservedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
-        Assert.That((Node().State, Node().Driver, Node().DevicesJson, Node().ObservedAt), Is.EqualTo(((string?)"up", (string?)"560.35", (string?)"[{\"id\":\"gpu-0\"}]", (DateTime?)T0.AddSeconds(10))));
+        Assert.That((Node().State, Node().Applies), Is.EqualTo(((string?)"up", T0.AddSeconds(10))));
 
         var (tenant, changed) = Told("NodeStateChanged").Single();
         Assert.Multiple(() =>
@@ -249,7 +248,7 @@ public class MarketTests
             Assert.That(changed["correlationid"]!.GetValue<string>(), Is.EqualTo(NodeId), "the node reads its own state by its id");
             Assert.That((changed["data"]!["node"]!.GetValue<string>(), changed["data"]!["state"]!.GetValue<string>()), Is.EqualTo(("lab-a", "up")));
         });
-        Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.State), Is.EqualTo(new[] { "registered", "up", "up" }));
+        Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.State), Is.EqualTo(new[] { "registered", "up" }));
     }
 
     [Test]
@@ -268,7 +267,7 @@ public class MarketTests
         Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host);
         Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
         Send(new NodeStateChangedV1 { State = "lost", ChangedAt = T0.AddMinutes(5) }, NodeId, Host, T0.AddMinutes(5));
-        Assert.That((Node().State, Node().ObservedAt), Is.EqualTo(((string?)"lost", (DateTime?)T0.AddSeconds(10))), "last heard stays when it was last heard");
+        Assert.That(Node().State, Is.EqualTo("lost"));
         Assert.That(Told("NodeStateChanged").Select(t => t.Envelope["data"]!["state"]!.GetValue<string>()), Is.EqualTo(new[] { "up", "lost" }));
     }
 

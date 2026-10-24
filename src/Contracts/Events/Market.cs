@@ -85,16 +85,8 @@ public class NodeKeyRevokedV1
     public DateTime RevokedAt { get; set; }
 }
 
-/// <summary>What the node reported of its devices, recorded on a change of what placement reads or once a bound.</summary>
-public class NodeReadingsReportedV1
-{
-    public string? Driver { get; set; }
-    /// <summary>best-peer's get-hardware-state devices, a JSON array.</summary>
-    public string Devices { get; set; } = "[]";
-    public DateTime ObservedAt { get; set; }
-}
-
-/// <summary>The node came up (its first readings) or was lost (silent past the market's bound).</summary>
+/// <summary>The node came up (heard while holding a key) or was lost (silent past the market's bound), as the market's process
+/// manager decided. Its readings are telemetry, never an event here: an older NodeReadingsReportedV1 in history folds nothing.</summary>
 public class NodeStateChangedV1
 {
     public string State { get; set; } = string.Empty;

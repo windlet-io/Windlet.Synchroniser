@@ -53,7 +53,7 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
 | `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's | queued, placed, a stop asked, pulling, started, ended |
-| `NodeChanged` (`node` name, `state`) | the operator | registered, key replaced or revoked, readings, up, lost |
+| `NodeChanged` (`node` name, `state`) | the operator | registered, key replaced or revoked, up, lost |
 
 Settings: `AllowedOrigins` (the site's
 pages: `https://windlet.io`, `https://www.windlet.io`; the dev server on the testbed), `HankoIssuer`, `HankoAudience`
@@ -87,7 +87,7 @@ cross-account read (a node's workloads, below) is a term query on the same index
 | `Administrator` | `platform-001`, the administrator's id | `AdminKeyIssuedV1` (born with the first key), `AdminKeyRevokedV1` | the admin lane's key gate |
 | `Feedback`, `SupportReply` | the account, the message id | `FeedbackSubmittedV1`, `SupportReplyPostedV1`, `SupportReplyPostedV2` (one document per message, written once: an id naming a document of another kind, or an earlier message with other words, is refused and logged) | the support thread, when the API serves it |
 | `Order` | the ordering account, the order id | Windlet.Market's `WindletMarket-Ordering-<order>`: `JobQueuedV1` (queued: size, image, args, deadline, floors, price, currency, sender), `JobPlacedV1` (node id, name, its account, device), `JobStoppingV1` (`stoppingSince`), `NodeFactReportedV1` (the node's own fact: ImagePulling → pulling, JobStarted → running with `startedAt` and `job`, JobFinished/JobFailed/JobStopped → ended), `JobFailedV1` and `JobStoppedV1` (the market's end: no node in time, its node lost → outcome lost, a stop never confirmed) | get-orders, get-workloads, get-usage, get-node's workloads |
-| `Node` | the operator's account, the node id | Windlet.Market's `WindletMarket-Hosting-<node>`: `NodeRegisteredV1` (name, `keyHash`, `keyCreatedAt`), `NodeKeyReplacedV1`, `NodeKeyRevokedV1`, `NodeReadingsReportedV1` (driver, `devicesJson`, `observedAt`), `NodeStateChangedV1` (registered, up, lost) | get-nodes, get-node, the node keys on get-account, the node's key gate, get-menu's offer |
+| `Node` | the operator's account, the node id | Windlet.Market's `WindletMarket-Hosting-<node>`: `NodeRegisteredV1` (name, `keyHash`, `keyCreatedAt`), `NodeKeyReplacedV1`, `NodeKeyRevokedV1`, `NodeStateChangedV1` (registered, up, lost); a node's readings are Windlet.Telemetry's, never folded here (an older `NodeReadingsReportedV1` folds nothing) | get-nodes, get-node, the node keys on get-account, the node's key gate, get-menu's offer |
 
 Usage is not a document: get-usage is computed at read time from the orders. The cap will be on the `Account` once an event
 sets it.

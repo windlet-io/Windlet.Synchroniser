@@ -140,7 +140,6 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.NodeRegisteredV1), HandleNodeRegisteredV1 },
         { nameof(Market.NodeKeyReplacedV1), HandleNodeKeyReplacedV1 },
         { nameof(Market.NodeKeyRevokedV1), HandleNodeKeyRevokedV1 },
-        { nameof(Market.NodeReadingsReportedV1), HandleNodeReadingsReportedV1 },
         { nameof(Market.NodeStateChangedV1), HandleNodeStateChangedV1 },
     };
 
