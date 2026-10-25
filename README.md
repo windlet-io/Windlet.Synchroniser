@@ -109,7 +109,7 @@ feed Windlet.Api's admin lane reads): source `io.windlet.platform`, the data as 
 opaque, with `account` (the ordering account) and `node_id` (once placed) added and `args` never present, and no `windletnode` or
 `windletaudience`. `NodeStateChanged` on it carries `node_id` too, for every node whatever its account, and `NodeRegistered`
 (`node_id`, `node`, `owner`: `{kind: "fleet"}` for `FleetTenantId`, else `{kind: "hosted", account}`) is told there alone. No reading is ever
-on it. It starts where this change was deployed: no earlier fact is told to it again. Not written when
+on it. Its copies are told from the change stream's checkpoint on, as every fact is: a fact at or before the checkpoint is not told again, so the feed has no backfill, and a fact recorded after the checkpoint but before this change was deployed is told on the first replay, late, with its old time (a node registered in that gap reaches the feed as `NodeRegistered` late; every node registered earlier is seen through get-fleet, never the stream). Not written when
 `BUS_LINK` is empty; held in memory (10 000 at most once live) and retried while the broker is away.
 
 The stream has its own checkpoint, the position stream `windlet-changes-position`: the store's position of the last event
