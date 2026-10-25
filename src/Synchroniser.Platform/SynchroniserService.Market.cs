@@ -29,14 +29,22 @@ public partial class SynchroniserService
 
     // ── Order (Ordering, the ordering account's partition, id = the order id) ──
 
-    private void HandleJobQueuedV1(JsonElement data, JsonElement metadata)
+    private void HandleJobQueuedV1(JsonElement data, JsonElement metadata) =>
+        Queued(data.ToEvent<Market.JobQueuedV1>(), null, EventContext.From(metadata), nameof(Market.JobQueuedV1));
+
+    private void HandleJobQueuedV2(JsonElement data, JsonElement metadata)
     {
-        var ctx = EventContext.From(metadata);
-        var e = data.ToEvent<Market.JobQueuedV1>();
+        var e = data.ToEvent<Market.JobQueuedV2>();
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV2));
+    }
+
+    /// <summary>An order taken, on either version: the second adds the host memory floor its node must give it.</summary>
+    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName)
+    {
         var account = ctx.TenantId ?? Account(e.TenantId);
         if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
         {
-            Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", nameof(Market.JobQueuedV1), ctx.CorrelationId, held.DocType, account);
+            Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", eventName, ctx.CorrelationId, held.DocType, account);
             return;
         }
         var at = At(e.QueuedAt, ctx);
@@ -45,10 +53,10 @@ public partial class SynchroniserService
             Id = ctx.CorrelationId, DocType = DocTypes.Order, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
             Cloud = "windlet", Size = e.Size, Phase = OrderPhases.Queued, Attempt = 1, DeadlineSeconds = e.DeadlineSeconds, PricePerSecond = e.PricePerSecond,
             Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
-            ComputeVersion = Text(e.ComputeVersion), SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind)
+            ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind)
         };
         Indexer.Index(doc, account);
-        TellOrder(doc, nameof(Market.JobQueuedV1));
+        TellOrder(doc, eventName);
         TellAccountStream(doc, "JobQueued", new JsonObject
         {
             ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["size"] = doc.Size, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,

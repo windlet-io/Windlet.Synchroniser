@@ -132,6 +132,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(AdminKeyRevokedV1), HandleAdminKeyRevokedV1 },
         // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
         { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
+        { nameof(Market.JobQueuedV2), HandleJobQueuedV2 },
         { nameof(Market.JobPlacedV1), HandleJobPlacedV1 },
         { nameof(Market.JobStoppingV1), HandleJobStoppingV1 },
         { nameof(Market.NodeFactReportedV1), HandleNodeFactReportedV1 },

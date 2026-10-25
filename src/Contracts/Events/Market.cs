@@ -22,6 +22,12 @@ public class JobQueuedV1
     public DateTime QueuedAt { get; set; }
 }
 
+/// <summary>An order taken whose size has a host memory floor: the first version's fields, and the host memory its node must give it.</summary>
+public class JobQueuedV2 : JobQueuedV1
+{
+    public long? HostMemoryBytes { get; set; }
+}
+
 /// <summary>The market placed the order on a device of a node, possibly another account's (market-pm's place-job).</summary>
 public class JobPlacedV1
 {

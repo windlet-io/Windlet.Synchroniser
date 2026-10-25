@@ -136,10 +136,14 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>What it runs: the image and its arguments (a JSON array of strings, flat), told to the node it is placed on.</summary>
     public string? Image { get; set; }
     public string? ArgsJson { get; set; }
-    /// <summary>The floors from the size, fixed when it was taken: the device memory and the compute API and version.</summary>
+    /// <summary>
+    /// The floors from the size, fixed when it was taken: the device memory, the compute API and version, and the host memory its
+    /// node must give it (null when the size has none, or it was taken on JobQueuedV1).
+    /// </summary>
     public long? MemoryBytes { get; set; }
     public string? ComputeApi { get; set; }
     public string? ComputeVersion { get; set; }
+    public long? HostMemoryBytes { get; set; }
     /// <summary>Who placed it, as the edge read the credential (person, agent, system).</summary>
     public string? SenderId { get; set; }
     public string? SenderKind { get; set; }

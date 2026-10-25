@@ -85,6 +85,26 @@ public class MarketTests
             Assert.That(queued["windletnode"], Is.Null);
         });
         Assert.That(_hub.Told.Single().Message, Is.TypeOf<OrderChanged>());
+        Assert.That(Order.HostMemoryBytes, Is.Null, "the first version has no host memory floor");
+    }
+
+    [Test]
+    public void An_order_queued_on_the_second_version_is_folded_the_same_with_its_host_memory_floor()
+    {
+        Send(new JobQueuedV2
+        {
+            TenantId = Orderer, Size = "large", Image = "ghcr.io/example/train:1.2", Args = ["--epochs", "3"], DeadlineSeconds = 600, MemoryBytes = 34359738368,
+            ComputeApi = "cuda", ComputeVersion = "12.8", HostMemoryBytes = 68719476736, PricePerSecond = 0.00019, Currency = "EUR", SenderId = Orderer,
+            SenderKind = "agent", QueuedAt = T0
+        }, OrderId, Orderer);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.DocType, Order.TenantId, Order.Phase, Order.Size, Order.QueuedAt), Is.EqualTo((DocTypes.Order, (string?)Orderer, (string?)"queued", (string?)"large", (DateTime?)T0)));
+            Assert.That((Order.MemoryBytes, Order.ComputeApi, Order.ComputeVersion, Order.HostMemoryBytes), Is.EqualTo(((long?)34359738368, (string?)"cuda", (string?)"12.8", (long?)68719476736)));
+            Assert.That((Order.PricePerSecond, Order.Currency, Order.DeadlineSeconds, Order.SenderKind), Is.EqualTo(((double?)0.00019, (string?)"EUR", (int?)600, (string?)"agent")));
+        });
+        Assert.That(Told("JobQueued").Single().Envelope["data"]!["size"]!.GetValue<string>(), Is.EqualTo("large"), "told as any order taken");
     }
 
     [Test]
