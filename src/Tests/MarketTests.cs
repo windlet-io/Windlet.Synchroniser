@@ -108,6 +108,32 @@ public class MarketTests
     }
 
     [Test]
+    public void A_placement_tells_the_node_the_host_memory_floor_it_caps_the_orders_container_at_and_none_for_an_order_queued_without_one()
+    {
+        Send(new JobQueuedV2
+        {
+            TenantId = Orderer, Size = "medium", Image = "ghcr.io/example/train:1.2", MemoryBytes = 25769803776, ComputeApi = "cuda", ComputeVersion = "12.8",
+            HostMemoryBytes = 34359738368, PricePerSecond = 0.00011, Currency = "EUR", SenderId = Orderer, SenderKind = "agent", QueuedAt = T0
+        }, OrderId, Orderer);
+        Place();
+
+        Assert.That(Told("JobPlaced").Select(p => p.Envelope["data"]!["host_memory_bytes"]!.GetValue<long>()), Is.EqualTo(new[] { 34359738368L, 34359738368L }),
+            "the orderer's copy and the node's: the size's floor, no hardware");
+
+        _stream.Appended.Clear();
+        Send(new JobFailedV1 { Reason = "stopped", EndedAt = T0.AddSeconds(3) }, OrderId, Orderer, T0.AddSeconds(3));
+        var earlier = Guid.NewGuid().ToString();
+        Send(new JobQueuedV1
+        {
+            TenantId = Orderer, Size = "small", Image = "ghcr.io/example/train:1.2", MemoryBytes = 8589934592, ComputeApi = "cuda", ComputeVersion = "12",
+            PricePerSecond = 0.00004, Currency = "EUR", SenderId = Orderer, SenderKind = "agent", QueuedAt = T0
+        }, earlier, Orderer);
+        Send(new JobPlacedV1 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", PlacedAt = T0.AddSeconds(4) }, earlier, Orderer, T0.AddSeconds(4));
+        Assert.That(Told("JobPlaced").Select(p => p.Envelope["data"]!.AsObject().ContainsKey("host_memory_bytes")), Is.EqualTo(new[] { false, false }),
+            "an order queued before the floors names none, so the node gives it its own fallback");
+    }
+
+    [Test]
     public void Every_fact_reaches_the_stream_only_once_its_document_is_searchable_where_the_API_reads_it_by_a_search()
     {
         var searchableWhenTold = new List<(string Type, string[] Searchable)>();

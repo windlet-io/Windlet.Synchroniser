@@ -69,12 +69,14 @@ public partial class SynchroniserService
         {
             var at = At(e.PlacedAt, ctx);
             doc.NodeId = e.NodeId; doc.NodeName = e.Node; doc.NodeTenantId = Account(e.NodeTenantId); doc.Device = e.Device; doc.PlacedAt = at;
-            return ("JobPlaced", new JsonObject
+            var placed = new JsonObject
             {
                 ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["device"] = doc.Device, ["image"] = doc.Image,
                 ["args"] = JsonNode.Parse(doc.ArgsJson ?? "[]"), ["memory_bytes"] = doc.MemoryBytes, ["size"] = doc.Size,
                 ["deadline_seconds"] = doc.DeadlineSeconds, ["receipt"] = Receipt(doc)
-            }, at);
+            };
+            if (doc.HostMemoryBytes is { } floor) placed["host_memory_bytes"] = floor;
+            return ("JobPlaced", placed, at);
         });
 
     private void HandleJobStoppingV1(JsonElement data, JsonElement metadata) =>
