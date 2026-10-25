@@ -17,7 +17,8 @@ repository's own that it holds every change to, and what its reviewer reads with
   from the stream's own checkpoint (`windlet-changes-position`, moved only once the broker holds the event), never "live
   only": what a node
   must act on is addressed to it, and another account's node is opaque to the orderer (no node name, no device, the
-  source `best-peer`).
+  source `best-peer`). Each fact is told once more to the reserved tenant `admin-001` (the admin feed), with the ordering
+  account and the node's id added and never the order's args; no account's id is ever `admin-001`.
 - ONE document class (`PlatformDoc`), flat, in ONE index every account shares; an entity is a `DocType` value and the
   fields it needs, never a second class or a second index without the reason written in the README. Every document lives
   in a partition (the account, or `platform-001` for what belongs to nobody yet) and is stored under `{partition}:{id}`.

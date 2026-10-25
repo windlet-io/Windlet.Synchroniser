@@ -58,7 +58,8 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 Settings: `AllowedOrigins` (the site's
 pages: `https://windlet.io`, `https://www.windlet.io`; the dev server on the testbed), `HankoIssuer`, `HankoAudience`
 (comma-separated, any one accepted) and `HankoJwksEndpoint`, from the environment; no Hanko issuer = no session is accepted
-and nobody joins anything.
+and nobody joins anything. `FleetTenantId` (default `fleet-001`) is the account that owns the platform's own nodes; Windlet.Api's setting of
+the same name must say the same.
 
 ## One index, and why
 
@@ -103,7 +104,12 @@ market's; a node's own facts are re-told with the order's correlation, verbatim 
 an order are addressed to the node (`windletnode` = its id); when the node is another account's, the ordering account's copy
 is not addressed and a copy kept to the node (`windletaudience: node`) goes on the node's account. A `JobPlaced` carries
 what the node runs: the image, the args, the device, the size's floors, and `host_memory_bytes`, the host memory its node caps
-the order's container at, when the order was queued with one (`JobQueuedV2`). Not written when
+the order's container at, when the order was queued with one (`JobQueuedV2`). Every one of these facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
+feed Windlet.Api's admin lane reads): source `io.windlet.platform`, the data as it was before another account's node was made
+opaque, with `account` (the ordering account) and `node_id` (once placed) added and `args` never present, and no `windletnode` or
+`windletaudience`. `NodeStateChanged` on it carries `node_id` too, for every node whatever its account, and `NodeRegistered`
+(`node_id`, `node`, `owner`: `{kind: "fleet"}` for `FleetTenantId`, else `{kind: "hosted", account}`) is told there alone. No reading is ever
+on it. It starts where this change was deployed: no earlier fact is told to it again. Not written when
 `BUS_LINK` is empty; held in memory (10 000 at most once live) and retried while the broker is away.
 
 The stream has its own checkpoint, the position stream `windlet-changes-position`: the store's position of the last event

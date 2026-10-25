@@ -23,6 +23,11 @@ public partial class SynchroniserService
     public const string NodeSource = "best-peer";
     public const string NodeAttribute = "windletnode";
     public const string AudienceAttribute = "windletaudience";
+    /// <summary>
+    /// The tenant the admin feed is told to on the change stream: every order fact and node change once more, with the account and
+    /// the node's id added and never the order's args, for the admin lane of Windlet.Api to read. Reserved: never an account's id.
+    /// </summary>
+    public const string AdminFeed = "admin-001";
 
     /// <summary>The market's reason when the node that ran an order was lost (Windlet.Market's Ordering.NodeLostReason): the order's outcome is lost.</summary>
     public const string NodeLostReason = "the node that ran it was lost";
@@ -151,13 +156,16 @@ public partial class SynchroniserService
         envelope["specversion"] = "1.0";
         envelope["correlationid"] = doc.Id;
         envelope["time"] ??= at.ToString("O");
+        var admin = (JsonObject)envelope.DeepClone();
+        admin["source"] = EventSource;
+        admin["data"] = AdminOrderData(doc, admin["data"] as JsonObject ?? new JsonObject());
         if (doc.NodeId is { } node && doc.NodeTenantId == doc.TenantId) envelope[NodeAttribute] = node;
         else if (doc.NodeTenantId is { Length: > 0 })
         {
             envelope["source"] = NodeSource;
             if (envelope["data"] is JsonObject told) Opaque(told);
         }
-        _changes.Append(Recorded, [new AccountEvent(account, envelope)]);
+        _changes.Append(Recorded, [new AccountEvent(account, envelope), new AccountEvent(AdminFeed, admin)]);
     }
 
     /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
@@ -210,6 +218,7 @@ public partial class SynchroniserService
     /// </summary>
     private void TellAccountStream(PlatformDoc order, string type, JsonObject data, DateTime at, bool toNode)
     {
+        var admin = AdminCopy(order, type, data, at);
         var node = toNode ? order.NodeId : null;
         var sameAccount = node is not null && order.NodeTenantId == order.TenantId;
         var foreign = order.NodeTenantId is { Length: > 0 } && order.NodeTenantId != order.TenantId;
@@ -219,7 +228,23 @@ public partial class SynchroniserService
         List<AccountEvent> told = [new(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false))];
         if (nodeCopy is not null)
             told.Add(new(order.NodeTenantId!, Envelope(type, nodeCopy, order.Id, at, node, nodeOnly: true)));
+        told.Add(admin);
         _changes.Append(Recorded, told);
+    }
+
+    /// <summary>
+    /// An order's fact as the admin feed tells it: the data as it was before another account's node was made opaque, with the
+    /// ordering account and the node's id (once placed) added and the args left out.
+    /// </summary>
+    private static AccountEvent AdminCopy(PlatformDoc order, string type, JsonObject data, DateTime at) =>
+        new(AdminFeed, Envelope(type, AdminOrderData(order, (JsonObject)data.DeepClone()), order.Id, at, node: null, nodeOnly: false));
+
+    private static JsonObject AdminOrderData(PlatformDoc order, JsonObject data)
+    {
+        data.Remove("args");
+        data["account"] = order.TenantId;
+        if (order.NodeId is { Length: > 0 } nodeId) data["node_id"] = nodeId;
+        return data;
     }
 
     /// <summary>Another account's node is opaque to the orderer: what it is told carries neither the node's name nor its device.</summary>
@@ -261,6 +286,8 @@ public partial class SynchroniserService
         };
         Indexer.Index(doc, account);
         TellNode(doc, nameof(Market.NodeRegisteredV1));
+        var owner = account == _fleetTenantId ? new JsonObject { ["kind"] = "fleet" } : new JsonObject { ["kind"] = "hosted", ["account"] = account };
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("NodeRegistered", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["owner"] = owner }, doc.Id, at, node: null, nodeOnly: false))]);
     }
 
     private void HandleNodeKeyReplacedV1(JsonElement data, JsonElement metadata) =>
@@ -273,7 +300,7 @@ public partial class SynchroniserService
     private void HandleNodeKeyRevokedV1(JsonElement data, JsonElement metadata) =>
         FoldNode<Market.NodeKeyRevokedV1>(data, metadata, (doc, e, ctx) =>
         {
-            doc.KeyHash = null; doc.KeyCreatedAt = null; doc.KeyRevokedAt = At(e.RevokedAt, ctx);
+            doc.KeyHash = null; doc.KeyRevokedAt = At(e.RevokedAt, ctx);
             return doc.KeyRevokedAt.Value;
         });
 
@@ -336,7 +363,11 @@ public partial class SynchroniserService
             return at;
         });
         if (doc is not null)
-            _changes.Append(Recorded, [new AccountEvent(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false))]);
+            _changes.Append(Recorded,
+            [
+                new AccountEvent(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false)),
+                new AccountEvent(AdminFeed, Envelope("NodeStateChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false))
+            ]);
     }
 
     /// <summary>The node's document with the fact folded on, landed and told; null when there is none to fold onto.</summary>

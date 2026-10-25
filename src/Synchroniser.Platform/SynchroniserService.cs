@@ -28,9 +28,11 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     private readonly IPlatformDataReader _dataReader;
     private readonly IPublishService _publisherService;
     private readonly IChangeStream _changes;
+    private readonly string _fleetTenantId;
 
-    public SynchroniserService(IPlatformDataReader dataReader, IPublishService publisherService, SyncroniserParams<PlatformDoc> p, ILogger logger, IChangeStream? changes = null) : base(p, logger)
+    public SynchroniserService(IPlatformDataReader dataReader, IPublishService publisherService, SyncroniserParams<PlatformDoc> p, ILogger logger, IChangeStream? changes = null, string fleetTenantId = "fleet-001") : base(p, logger)
     {
+        _fleetTenantId = Account(fleetTenantId);
         _dataReader = dataReader;
         _publisherService = publisherService;
         _changes = changes ?? NoChangeStream.Instance;

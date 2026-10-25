@@ -29,6 +29,9 @@ public class Settings
 
     /// <summary>The broker the change stream (`windlet-changes`, behavioralstate/spec#124) is appended to: amqp://... Empty = no stream.</summary>
     public string BUS_LINK { get; set; } = string.Empty;
+    /// <summary>The account that owns the platform's own nodes: a node registered under it is the fleet's, any other is hosted. The admin feed tells it as <c>owner</c>; Windlet.Api's setting of the same name must say the same.</summary>
+    public string FleetTenantId { get; set; } = "fleet-001";
+
     /// <summary>The change stream's checkpoint: the store's position of the last event the broker holds, so a restart tells on from there.</summary>
     public string ChangesPositionStreamName { get; set; } = "windlet-changes-position";
 

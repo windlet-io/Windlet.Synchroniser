@@ -44,7 +44,8 @@ public class MarketTests
 
     private PlatformDoc Order => _store[OrderId, Orderer];
     private PlatformDoc Node(string partition = Host) => _store[NodeId, partition];
-    private List<(string TenantId, JsonObject Envelope)> Told(string type) => _stream.Appended.Where(a => a.Envelope["type"]!.GetValue<string>() == type).ToList();
+    private List<(string TenantId, JsonObject Envelope)> Told(string type) => _stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == type).ToList();
+    private List<(string TenantId, JsonObject Envelope)> ToldAdmin(string type) => _stream.Appended.Where(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == type).ToList();
 
     private void Queue() => Send(new JobQueuedV1
     {
@@ -137,7 +138,7 @@ public class MarketTests
     public void Every_fact_reaches_the_stream_only_once_its_document_is_searchable_where_the_API_reads_it_by_a_search()
     {
         var searchableWhenTold = new List<(string Type, string[] Searchable)>();
-        _stream.OnAppend = (_, envelope) => searchableWhenTold.Add((envelope["type"]!.GetValue<string>(), _store.MadeSearchable.ToArray()));
+        _stream.OnAppend = (tenant, envelope) => { if (tenant != SynchroniserService.AdminFeed) searchableWhenTold.Add((envelope["type"]!.GetValue<string>(), _store.MadeSearchable.ToArray())); };
         Queue();
         Place();
         Fact("JobStarted", "f-1");
@@ -304,7 +305,7 @@ public class MarketTests
         Send(new NodeKeyReplacedV1 { KeyHash = new string('b', 64), ReplacedAt = T0.AddMinutes(1) }, NodeId, Host, T0.AddMinutes(1));
         Assert.That((Node().KeyHash, Node().KeyCreatedAt), Is.EqualTo(((string?)new string('b', 64), (DateTime?)T0.AddMinutes(1))));
         Send(new NodeKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, NodeId, Host, T0.AddMinutes(2));
-        Assert.That((Node().KeyHash, Node().KeyRevokedAt), Is.EqualTo(((string?)null, (DateTime?)T0.AddMinutes(2))));
+        Assert.That((Node().KeyHash, Node().KeyRevokedAt, Node().KeyCreatedAt), Is.EqualTo(((string?)null, (DateTime?)T0.AddMinutes(2), (DateTime?)T0.AddMinutes(1))), "when the key was issued is kept for the admin's reading of the revoked key");
     }
 
     [Test]
@@ -352,6 +353,101 @@ public class MarketTests
         Assert.That(_log.Errors, Has.Some.Contains("NodeOpenedV1"));
     }
 
+    // ── the admin feed ──
+
+    private const string Admin = SynchroniserService.AdminFeed;
+
+    [Test]
+    public void An_order_taken_is_told_on_the_admin_feed_with_its_account_and_no_node()
+    {
+        Queue();
+
+        var (_, queued) = ToldAdmin("JobQueued").Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(queued["source"]!.GetValue<string>(), Is.EqualTo("io.windlet.platform"));
+            Assert.That(queued["correlationid"]!.GetValue<string>(), Is.EqualTo(OrderId));
+            Assert.That(queued["data"]!["account"]!.GetValue<string>(), Is.EqualTo(Orderer));
+            Assert.That(queued["data"]!.AsObject().ContainsKey("node_id"), Is.False);
+            Assert.That(queued["data"]!.AsObject().ContainsKey("args"), Is.False);
+        });
+    }
+
+    [Test]
+    public void A_placement_is_told_on_the_admin_feed_with_the_account_the_node_and_its_device_and_never_the_args_whichever_node_it_is_on()
+    {
+        Queue();
+        Place();
+        Place(nodeTenant: Orderer);
+
+        var placed = ToldAdmin("JobPlaced");
+        Assert.That(placed, Has.Count.EqualTo(2));
+        foreach (var (_, envelope) in placed)
+        {
+            var data = envelope["data"]!.AsObject();
+            Assert.Multiple(() =>
+            {
+                Assert.That((data["account"]!.GetValue<string>(), data["node_id"]!.GetValue<string>(), data["peer"]!.GetValue<string>(), data["device"]!.GetValue<string>()), Is.EqualTo((Orderer, NodeId, "lab-a", "gpu-0")));
+                Assert.That(data.ContainsKey("args"), Is.False);
+                Assert.That(envelope["windletnode"], Is.Null);
+                Assert.That(envelope["windletaudience"], Is.Null);
+            });
+        }
+        Assert.That(Told("JobPlaced").Select(p => p.Envelope["data"]!.AsObject().ContainsKey("account")), Is.All.False, "the account's own copies are as they were");
+    }
+
+    [Test]
+    public void A_nodes_facts_and_the_markets_ends_are_told_on_the_admin_feed_as_the_platforms_own_with_account_and_node()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-1", new JsonObject { ["job"] = "job-7", ["peer"] = "lab-a", ["device"] = "gpu-0", ["args"] = new JsonArray("--secret") });
+        Send(new JobStoppingV1 { Reason = "stopped by its client", AskedAt = T0.AddSeconds(9) }, OrderId, Orderer, T0.AddSeconds(9));
+        Send(new JobFailedV1 { Reason = SynchroniserService.NodeLostReason, EndedAt = T0.AddSeconds(20) }, OrderId, Orderer, T0.AddSeconds(20));
+
+        foreach (var type in new[] { "JobStarted", "JobStopping", "JobFailed" })
+        {
+            var (_, envelope) = ToldAdmin(type).Single();
+            var data = envelope["data"]!.AsObject();
+            Assert.Multiple(() =>
+            {
+                Assert.That(envelope["source"]!.GetValue<string>(), Is.EqualTo("io.windlet.platform"), type);
+                Assert.That(envelope["correlationid"]!.GetValue<string>(), Is.EqualTo(OrderId), type);
+                Assert.That((data["account"]!.GetValue<string>(), data["node_id"]!.GetValue<string>()), Is.EqualTo((Orderer, NodeId)), type);
+                Assert.That(data.ContainsKey("args"), Is.False, type);
+            });
+        }
+        Assert.That(ToldAdmin("JobStarted").Single().Envelope["data"]!["peer"]!.GetValue<string>(), Is.EqualTo("lab-a"));
+        Assert.That(Told("JobStarted").Single().Envelope["source"]!.GetValue<string>(), Is.EqualTo("best-peer"), "the orderer's copy of another account's node is as it was");
+    }
+
+    [Test]
+    public void A_node_registered_is_told_on_the_admin_feed_as_fleet_or_hosted_and_a_state_change_with_its_id_for_either()
+    {
+        Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host);
+        var fleetNode = "2e3d4c5b-6a7f-4e8d-9c0b-1a2f3e4d5c6b";
+        Send(new NodeRegisteredV1 { TenantId = "fleet-001", Name = "fleet-a", KeyHash = new string('b', 64), RegisteredAt = T0 }, fleetNode, "fleet-001");
+        Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, fleetNode, "fleet-001", T0.AddSeconds(10));
+
+        var registered = ToldAdmin("NodeRegistered");
+        Assert.That(registered.Select(r => r.Envelope["data"]!.ToJsonString()), Is.EqualTo(new[]
+        {
+            $"{{\"node_id\":\"{NodeId}\",\"node\":\"lab-a\",\"owner\":{{\"kind\":\"hosted\",\"account\":\"{Host}\"}}}}",
+            $"{{\"node_id\":\"{fleetNode}\",\"node\":\"fleet-a\",\"owner\":{{\"kind\":\"fleet\"}}}}"
+        }));
+        Assert.That(registered[0].Envelope["correlationid"]!.GetValue<string>(), Is.EqualTo(NodeId));
+        Assert.That(_stream.Appended.Any(a => a.TenantId != Admin && a.Envelope["type"]!.GetValue<string>() == "NodeRegistered"), Is.False, "no account's stream is told it");
+        var state = ToldAdmin("NodeStateChanged").Single().Envelope;
+        Assert.That((state["data"]!["node_id"]!.GetValue<string>(), state["data"]!["state"]!.GetValue<string>(), state["correlationid"]!.GetValue<string>()), Is.EqualTo((fleetNode, "up", fleetNode)));
+    }
+
+    [Test]
+    public void A_fact_about_an_order_never_taken_tells_the_admin_feed_nothing_either()
+    {
+        Send(new JobFailedV1 { Reason = "x", EndedAt = T0 }, OrderId, Orderer);
+        Assert.That(_stream.Appended, Is.Empty);
+    }
+
     // ── a replay ──
 
     [Test]
@@ -373,10 +469,15 @@ public class MarketTests
         await Replay(new NodeStateChangedV1 { State = "up", ChangedAt = T0 }, NodeId, Host, T0, 400);
 
         Assert.That((store[OrderId, Orderer].NodeId, store[NodeId, Host].State), Is.EqualTo(((string?)NodeId, (string?)"up")));
-        Assert.That(stream.Positions.Select(p => p?.CommitPosition), Is.EqualTo(new ulong?[] { 100, 300, 400 }),
+        Assert.That(stream.Positions.Select(p => p?.CommitPosition), Is.EqualTo(new ulong?[] { 100, 200, 300, 400 }),
             "the stream decides by its checkpoint what was told already: the projection offers each fact with where it was recorded, one append per event");
         Assert.That(stream.Appended.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>())),
-            Is.EqualTo(new[] { (Orderer, "JobQueued"), (Orderer, "JobPlaced"), (Host, "JobPlaced"), (Host, "NodeStateChanged") }), "the placement's two copies go in the one append");
+            Is.EqualTo(new[]
+            {
+                (Orderer, "JobQueued"), (SynchroniserService.AdminFeed, "JobQueued"), (SynchroniserService.AdminFeed, "NodeRegistered"),
+                (Orderer, "JobPlaced"), (Host, "JobPlaced"), (SynchroniserService.AdminFeed, "JobPlaced"),
+                (Host, "NodeStateChanged"), (SynchroniserService.AdminFeed, "NodeStateChanged")
+            }), "the placement's copies go in the one append, the admin feed's last");
         Assert.That(hub.Told.All(t => !t.Live), Is.True);
     }
 
@@ -391,7 +492,7 @@ public class MarketTests
         var (data, meta) = Events.Of(new JobQueuedV1 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer, T0);
 
         await catchingUp.FoldAsync(nameof(JobQueuedV1), T0, data.GetRawText(), meta.GetRawText(), at: new KurrentDB.Client.Position(300, 300));
-        Assert.That((stream.Appended.Count, stream.IsLive), Is.EqualTo((1, false)), "the replay's fact is appended, and waits: its document is still in the catch-up's buffer");
+        Assert.That((stream.Appended.Count, stream.IsLive), Is.EqualTo((2, false)), "the replay's fact is appended, and waits: its document is still in the catch-up's buffer");
 
         catchingUp.StartLiveProcessing();
         Assert.That((stream.IsLive, refreshedByThen), Is.EqualTo((true, 1)), "the hand-over flushed the buffer; the index is refreshed, then the stream sends");

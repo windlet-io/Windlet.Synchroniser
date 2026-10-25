@@ -36,7 +36,7 @@ public class WorkerGrpc : WorkerBase
     protected override ISyncService BuildPlatformSyncService(Settings s)
     {
         var documentRepo = new Platform.PlatformDocumentRepo(_elasticClient, s.PlatformElasticSearchIndex, s.IntervalForIndexingDocs, Logger);
-        return new Platform.SynchroniserService(documentRepo, _publishService, Params(documentRepo, s.PlatformPositionStreamName, "Platform", typeof(Platform.SynchroniserService).Namespace!), Logger, _changes);
+        return new Platform.SynchroniserService(documentRepo, _publishService, Params(documentRepo, s.PlatformPositionStreamName, "Platform", typeof(Platform.SynchroniserService).Namespace!), Logger, _changes, s.FleetTenantId);
     }
 
     /// <summary>The subscription client (the position repository shares it), the repo registered as the indexer so the base flips it to synchronous writes once live.</summary>
