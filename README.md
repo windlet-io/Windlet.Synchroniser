@@ -142,7 +142,7 @@ index. Every search is filtered on `docType.keyword`, and on `partition.keyword`
 | `TryGetAdminRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` AdminRegistration; its `adminId` and `email` are the approver the admin key is issued to |
 | `TryGetPendingAdminRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` AdminRegistration, `userCode.keyword` as for a Registration, `status.keyword` pending |
 | `TryFindAdministratorByKeyHashAsync(hash)`: the admin lane's key gate | partition `platform-001`, `docType` Administrator, `keyHash.keyword` = hash; the hit confirmed by a GET of `platform-001:{id}` (the search lags a refresh); the API opens the lane only while its `adminId` is on `AdminSubjects` |
-| `TryGetAdministratorsAsync()`: get-administrators | partition `platform-001`, `docType` Administrator (up to 200), those holding a `keyHash` and on `AdminSubjects` |
+| `TryGetAdministratorsAsync()`: get-administrators | partition `platform-001`, `docType` Administrator with a `keyHash.keyword` (a revoked one keeps its document, keyless), up to 200; the API then keeps those on `AdminSubjects` |
 | a node's key | a search across partitions: `docType` Node, `keyHash.keyword` = hash; the one hit confirmed by a GET of `{partition}:{id}` (the search lags a refresh), the account its `partition` |
 | an order, by id (run-job's duplicate check, stop-job, a node's facts) | a search across partitions: `docType` Order, `id.keyword` = the id; the ordering account is its `partition` |
 | get-orders (`phase`, `limit`), get-workloads | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
