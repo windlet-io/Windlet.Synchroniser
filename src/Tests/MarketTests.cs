@@ -317,6 +317,41 @@ public class MarketTests
         Assert.That(Told("NodeStateChanged").Select(t => t.Envelope["data"]!["state"]!.GetValue<string>()), Is.EqualTo(new[] { "up", "lost" }));
     }
 
+    [Test]
+    public void A_node_of_the_fleet_is_folded_onboarding_with_its_tokens_hash_then_keyed_opened_closed_and_retired()
+    {
+        Send(new NodeOnboardingStartedV1 { TenantId = Host, Name = "lab-a", TokenHash = new string('c', 64), ExpiresAt = T0.AddHours(1), StartedAt = T0 }, NodeId, Host);
+        Assert.That((Node().DocType, Node().Name, Node().State, Node().Status, Node().TokenHash, Node().ExpiresAt, Node().KeyHash),
+            Is.EqualTo((DocTypes.Node, (string?)"lab-a", (string?)"registered", (string?)"onboarding", (string?)new string('c', 64), (DateTime?)T0.AddHours(1), (string?)null)));
+
+        Send(new NodeOnboardingStartedV1 { TenantId = Host, Name = "lab-a", TokenHash = new string('d', 64), ExpiresAt = T0.AddHours(2), StartedAt = T0.AddMinutes(1) }, NodeId, Host, T0.AddMinutes(1));
+        Assert.That((Node().TokenHash, Node().ExpiresAt, Node().CreatedAt), Is.EqualTo(((string?)new string('d', 64), (DateTime?)T0.AddHours(2), (DateTime?)T0)), "the token replaced, the node the same");
+
+        Send(new NodeOnboardedV1 { KeyHash = new string('a', 64), OnboardedAt = T0.AddMinutes(2) }, NodeId, Host, T0.AddMinutes(2));
+        Assert.That((Node().Status, Node().TokenHash, Node().ExpiresAt, Node().KeyHash, Node().KeyCreatedAt, Node().OnboardedAt),
+            Is.EqualTo(((string?)"onboarded", (string?)null, (DateTime?)null, (string?)new string('a', 64), (DateTime?)T0.AddMinutes(2), (DateTime?)T0.AddMinutes(2))));
+
+        Send(new NodeOpenedV1 { OpenedAt = T0.AddMinutes(3) }, NodeId, Host, T0.AddMinutes(3));
+        Assert.That(Node().Status, Is.EqualTo("open"));
+        Send(new NodeClosedV1 { ClosedAt = T0.AddMinutes(4) }, NodeId, Host, T0.AddMinutes(4));
+        Assert.That(Node().Status, Is.EqualTo("closed"));
+        Send(new NodeRetiredV1 { RetiredAt = T0.AddMinutes(5) }, NodeId, Host, T0.AddMinutes(5));
+        Assert.That((Node().Status, Node().KeyHash, Node().RetiredAt, Node().Applies),
+            Is.EqualTo(((string?)"retired", (string?)null, (DateTime?)T0.AddMinutes(5), T0.AddMinutes(5))));
+
+        Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.Event),
+            Is.EqualTo(new[] { "NodeOnboardingStartedV1", "NodeOnboardingStartedV1", "NodeOnboardedV1", "NodeOpenedV1", "NodeClosedV1", "NodeRetiredV1" }));
+        Assert.That(_stream.Appended, Is.Empty, "the node's lifecycle is the administrator's, not a fact the node acts on");
+    }
+
+    [Test]
+    public void A_lifecycle_fact_about_a_node_never_declared_is_logged_as_a_gap()
+    {
+        Send(new NodeOpenedV1 { OpenedAt = T0 }, NodeId, Host);
+        Assert.That(_store.OfType(DocTypes.Node), Is.Empty);
+        Assert.That(_log.Errors, Has.Some.Contains("NodeOpenedV1"));
+    }
+
     // ── a replay ──
 
     [Test]

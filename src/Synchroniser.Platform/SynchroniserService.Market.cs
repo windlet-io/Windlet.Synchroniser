@@ -277,6 +277,55 @@ public partial class SynchroniserService
             return doc.KeyRevokedAt.Value;
         });
 
+    /// <summary>
+    /// A node of the fleet starts onboarding: its document, with the token's hash and expiry and no key, or the token replaced on
+    /// the one still onboarding.
+    /// </summary>
+    private void HandleNodeOnboardingStartedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<Market.NodeOnboardingStartedV1>();
+        var account = ctx.TenantId ?? Account(e.TenantId);
+        var at = At(e.StartedAt, ctx);
+        if (_dataReader.TryGet(ctx.CorrelationId, account, out var held))
+        {
+            if (held.DocType != DocTypes.Node)
+            {
+                Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", nameof(Market.NodeOnboardingStartedV1), ctx.CorrelationId, held.DocType, account);
+                return;
+            }
+            held.TokenHash = e.TokenHash; held.ExpiresAt = e.ExpiresAt; held.Applies = at;
+            Indexer.Index(held, account);
+            TellNode(held, nameof(Market.NodeOnboardingStartedV1));
+            return;
+        }
+        var doc = new PlatformDoc
+        {
+            Id = ctx.CorrelationId, DocType = DocTypes.Node, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
+            Name = e.Name, State = NodeStates.Registered, Status = NodeStatuses.Onboarding, TokenHash = e.TokenHash, ExpiresAt = e.ExpiresAt, RegisteredAt = at
+        };
+        Indexer.Index(doc, account);
+        TellNode(doc, nameof(Market.NodeOnboardingStartedV1));
+    }
+
+    private void HandleNodeOnboardedV1(JsonElement data, JsonElement metadata) =>
+        FoldNode<Market.NodeOnboardedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.OnboardedAt, ctx);
+            doc.Status = NodeStatuses.Onboarded; doc.TokenHash = null; doc.ExpiresAt = null; doc.OnboardedAt = at;
+            doc.KeyHash = e.KeyHash; doc.KeyLabel = doc.Name; doc.KeyCreatedAt = at; doc.KeyRevokedAt = null;
+            return at;
+        });
+
+    private void HandleNodeRetiredV1(JsonElement data, JsonElement metadata) =>
+        FoldNode<Market.NodeRetiredV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.RetiredAt, ctx);
+            doc.Status = NodeStatuses.Retired; doc.RetiredAt = at; doc.TokenHash = null; doc.ExpiresAt = null;
+            doc.KeyHash = null; doc.KeyCreatedAt = null;
+            return at;
+        });
+
     /// <summary>Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state.</summary>
     private void HandleNodeStateChangedV1(JsonElement data, JsonElement metadata)
     {
@@ -334,4 +383,14 @@ public static class NodeStates
     public const string Registered = "registered";
     public const string Up = "up";
     public const string Lost = "lost";
+}
+
+/// <summary>Where a node is on the market, as Windlet.Market's Hosting names it: a node of the fleet's lifecycle.</summary>
+public static class NodeStatuses
+{
+    public const string Onboarding = "onboarding";
+    public const string Onboarded = "onboarded";
+    public const string Open = "open";
+    public const string Closed = "closed";
+    public const string Retired = "retired";
 }

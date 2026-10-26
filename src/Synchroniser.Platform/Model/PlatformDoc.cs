@@ -156,4 +156,10 @@ public class PlatformDoc : IPartitionedDocument
     public string? State { get; set; }
     public DateTime? RegisteredAt { get; set; }
     public DateTime? KeyRevokedAt { get; set; }
+    // A node of the fleet: its Status is onboarding | onboarded | open | closed | retired (NodeStatuses); a node registered on an
+    // account has none until it is closed or retired. ExpiresAt is its onboarding token's while it is onboarding.
+    /// <summary>The onboarding token's hash, while the node is onboarding: never the token.</summary>
+    public string? TokenHash { get; set; }
+    public DateTime? OnboardedAt { get; set; }
+    public DateTime? RetiredAt { get; set; }
 }

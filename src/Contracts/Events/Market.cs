@@ -91,6 +91,41 @@ public class NodeKeyRevokedV1
     public DateTime RevokedAt { get; set; }
 }
 
+/// <summary>An administrator started onboarding a node on the fleet, or replaced the token of one still onboarding: the token's hash.</summary>
+public class NodeOnboardingStartedV1
+{
+    public string TenantId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public DateTime StartedAt { get; set; }
+}
+
+/// <summary>The machine claimed its onboarding with the hash of the key it made itself.</summary>
+public class NodeOnboardedV1
+{
+    public string KeyHash { get; set; } = string.Empty;
+    public DateTime OnboardedAt { get; set; }
+}
+
+/// <summary>An administrator opened the node to the market.</summary>
+public class NodeOpenedV1
+{
+    public DateTime OpenedAt { get; set; }
+}
+
+/// <summary>An administrator closed the node to the market: the orders running on it run to their end.</summary>
+public class NodeClosedV1
+{
+    public DateTime ClosedAt { get; set; }
+}
+
+/// <summary>An administrator retired the node: its key opens nothing, for good.</summary>
+public class NodeRetiredV1
+{
+    public DateTime RetiredAt { get; set; }
+}
+
 /// <summary>The node came up (heard while holding a key) or was lost (silent past the market's bound), as the market's process
 /// manager decided. Its readings are telemetry, never an event here: an older NodeReadingsReportedV1 in history folds nothing.</summary>
 public class NodeStateChangedV1
