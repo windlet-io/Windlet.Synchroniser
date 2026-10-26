@@ -333,25 +333,36 @@ public partial class SynchroniserService
         };
         Indexer.Index(doc, account);
         TellNode(doc, nameof(Market.NodeOnboardingStartedV1));
+        TellAdminStatus(doc);
     }
 
     private void HandleNodeOnboardedV1(JsonElement data, JsonElement metadata) =>
-        FoldNode<Market.NodeOnboardedV1>(data, metadata, (doc, e, ctx) =>
+        TellAdminStatus(FoldNode<Market.NodeOnboardedV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.OnboardedAt, ctx);
             doc.Status = NodeStatuses.Onboarded; doc.TokenHash = null; doc.ExpiresAt = null; doc.OnboardedAt = at;
             doc.KeyHash = e.KeyHash; doc.KeyLabel = doc.Name; doc.KeyCreatedAt = at; doc.KeyRevokedAt = null;
             return at;
-        });
+        }));
 
     private void HandleNodeRetiredV1(JsonElement data, JsonElement metadata) =>
-        FoldNode<Market.NodeRetiredV1>(data, metadata, (doc, e, ctx) =>
+        TellAdminStatus(FoldNode<Market.NodeRetiredV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.RetiredAt, ctx);
             doc.Status = NodeStatuses.Retired; doc.RetiredAt = at; doc.TokenHash = null; doc.ExpiresAt = null;
             doc.KeyHash = null; doc.KeyCreatedAt = null;
             return at;
-        });
+        }));
+
+    /// <summary>
+    /// A node's lifecycle status changed (onboarding, onboarded, open, closed, retired): told on the admin feed alone, as
+    /// <c>NodeStatusChanged</c> with the node's id, name and status, since only the administrators act on it.
+    /// </summary>
+    private void TellAdminStatus(PlatformDoc? doc)
+    {
+        if (doc is null) return;
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("NodeStatusChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["status"] = doc.Status }, doc.Id, doc.Applies, node: null, nodeOnly: false))]);
+    }
 
     /// <summary>Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state.</summary>
     private void HandleNodeStateChangedV1(JsonElement data, JsonElement metadata)
