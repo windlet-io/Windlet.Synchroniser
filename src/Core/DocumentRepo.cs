@@ -26,6 +26,10 @@ namespace Windlet.Synchroniser.Core;
 ///   be indexed as it is) is dropped, with an error — the live path skips such an event the same way.</item>
 /// <item><b>A clean pass is announced</b> (<see cref="FlushSucceeded"/>), which is what lets the checkpoint stay
 ///   behind the durable writes (<see cref="FlushGatedPositionRepository"/>).</item>
+/// <item><b>What a reader must never see half replayed waits for the head.</b> A document <see cref="HeldUntilLive"/>
+///   names stays in the buffer through every flush of a catch-up and lands at the hand-over (<see cref="WithNoDelay"/>),
+///   so the index keeps how the last start left it until the replay has reached what is true now. A pass that kept one
+///   back is not clean: the document is not durable yet.</item>
 /// </list>
 ///
 /// Two ways to lay the partitions out (<see cref="Partitioning"/>): an index per tenant (`{tenant}-{index}`, DotQuant's and
@@ -194,6 +198,13 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     /// way reads a document back with <see cref="TryGetFrom"/>, naming the same index.
     /// </summary>
     protected virtual string ResolveWriteIndex(T doc, string? tenantId) => GetIndexName(tenantId);
+
+    /// <summary>
+    /// Whether a buffered document waits for the hand-over to live instead of landing on a catch-up's flush: one an outside
+    /// reader acts on as it stands (a key it lets in), whose replayed copy would read as true until the replay reaches the
+    /// event that changed it. None by default. A delete is never held: it can only take something away.
+    /// </summary>
+    protected virtual bool HeldUntilLive(T doc) => false;
 
     /// <summary>Creates <paramref name="indexName"/> if it does not already exist.</summary>
     protected void EnsureIndex(string indexName)
@@ -627,10 +638,13 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             var tenantIndex = GetIndexName(key);
             // Every buffered document goes through the SAME resolver the live path uses: a repo that routes per
             // document (Analysing: one regional index per exchange) flushes each to its own index.
+            // Catching up, what waits for the head stays out of the pass (and keeps it from being clean).
             var writes = buffer.Docs
+                .Where(entry => NoDelay || entry.Value is null || !HeldUntilLive(entry.Value))
                 .Select(entry => new PendingWrite(entry.Key, entry.Value, entry.Value is null ? tenantIndex : ResolveWriteIndex(entry.Value, key), StoredId(entry.Key, key)))
                 .ToList();
-            if (writes.Count == 0) return true;
+            var keptBack = buffer.Docs.Count - writes.Count;
+            if (writes.Count == 0) return keptBack == 0;
             foreach (var index in writes.Where(w => w.Doc is not null).Select(w => w.Index).Distinct())
                 EnsureIndex(index);
 
@@ -652,7 +666,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             if (outcome.Held.Count > 0)
                 Logger.LogError("Sync service {TenantId}-{IndexName}: {Count} document(s) were not acknowledged and stay buffered for the next flush",
                     key, IndexName, outcome.Held.Count);
-            return outcome.Held.Count == 0;
+            return outcome.Held.Count == 0 && keptBack == 0;
         }
     }
 

@@ -133,7 +133,8 @@ public class CatchUpFoldTests(Store store)
         p.Send(new Contracts.Events.Market.NodeRegisteredV1 { TenantId = Other, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, node, Other, T0);
         p.Send(new Contracts.Events.Market.JobQueuedV1 { TenantId = Tenant, Size = "gpu-24g", Image = "i", Args = ["a"], MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, order, Tenant, T0);
         if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
-            Assert.That(p.Repo.FlushAllTenants(), Is.True);
+            Assert.That((p.Repo.FlushAllTenants(), Stored(order) is not null, Stored(node, Other)), Is.EqualTo((false, true, (PlatformDoc?)null)),
+                "the order lands; the node, which holds a key, waits for the head");
         p.Send(new Contracts.Events.Market.NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(1) }, node, Other, T0.AddSeconds(1));
         p.Send(new Contracts.Events.Market.JobPlacedV1 { NodeId = node, Node = "lab-a", NodeTenantId = Other, Device = "gpu-0", PlacedAt = T0.AddSeconds(2) }, order, Tenant, T0.AddSeconds(2));
         p.Send(new Contracts.Events.Market.NodeFactReportedV1 { NodeId = node, FactId = "f-1", FactType = "JobStarted", Fact = "{\"type\":\"JobStarted\",\"data\":{\"job\":\"j\"}}", ReportedAt = T0.AddSeconds(3) }, order, Tenant, T0.AddSeconds(3));
@@ -159,10 +160,11 @@ public class CatchUpFoldTests(Store store)
         p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
         p.Send(new RegistrationRequestedV1 { AgentLabel = "Claude Desktop", UserCode = "7HGDC6W7", CreatedAt = T0.AddMinutes(1), ExpiresAt = T0.AddMinutes(16), Connection = "acme-payroll-dev", CredentialLifetime = "session" }, Registration, null, T0.AddMinutes(1));
         if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
-            Assert.That(p.Repo.FlushAllTenants(), Is.True);   // Elasticsearch now holds the registration PENDING and the account keyless…
+            Assert.That((p.Repo.FlushAllTenants(), Stored(Registration, Platform), Stored(Tenant)), Is.EqualTo((false, (PlatformDoc?)null, (PlatformDoc?)null)),
+                "the registration and the account wait for the head in the buffer…");
         p.Send(new RegistrationApprovedV1 { TenantId = Tenant, ApprovedAt = T0.AddMinutes(2) }, Registration, Tenant, T0.AddMinutes(2));
         p.Send(new RegistrationClaimedV1 { TenantId = Tenant, KeyLabel = "Claude Desktop", ClaimedAt = T0.AddMinutes(3) }, Registration, Tenant, T0.AddMinutes(3));
-        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(3));   // …and the buffer holds them moved on
+        p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(3));   // …and move on there
         p.Send(new BillingIdentitySetV1 { LegalName = "Jo Bloggs Trading", AddressLines = ["2 Low Rd"], Country = "IE", BillingEmail = "jo@x.com", SetAt = T0.AddMinutes(4) }, Tenant, Tenant, T0.AddMinutes(4));
         if (arrival != Arrival.Live)
             p.Repo.WithNoDelay();   // caught up: the hand-over flush
@@ -192,7 +194,7 @@ public class CatchUpFoldTests(Store store)
         p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
         p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, Tenant, T0.AddMinutes(1));
         if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
-            Assert.That(p.Repo.FlushAllTenants(), Is.True);
+            Assert.That((p.Repo.FlushAllTenants(), Stored(Tenant)), Is.EqualTo((false, (PlatformDoc?)null)), "the keyed account waits for the head");
         p.Send(new ApiKeyGeneratedV1 { Hash = new string('b', 64) }, Tenant, Tenant, T0.AddMinutes(2));
         p.Send(new IndividualOnboardedV1 { Email = "other@company.com", OnboardedAt = T0 }, Other, Other, T0.AddMinutes(2));
         p.Send(new ApiKeyGeneratedV1 { Hash = new string('c', 64) }, Other, Other, T0.AddMinutes(2));
@@ -219,9 +221,9 @@ public class CatchUpFoldTests(Store store)
         p.Send(new IndividualOnboardedV1 { Email = "other@company.com", OnboardedAt = T0 }, Other, Other, T0.AddMinutes(1));
         p.Send(new ApiKeyGeneratedV1 { Hash = new string('c', 64) }, Other, Other, T0.AddMinutes(1));
         if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
-            Assert.That(p.Repo.FlushAllTenants(), Is.True);   // Elasticsearch now holds the account keyed…
+            Assert.That((p.Repo.FlushAllTenants(), Stored(Tenant)), Is.EqualTo((false, (PlatformDoc?)null)), "the keyed account waits for the head in the buffer…");
         p.Send(new ApiKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, Tenant, Tenant, T0.AddMinutes(2));
-        // …and the next fold reads the account the revoke left in the buffer, never the keyed copy Elasticsearch still holds.
+        // …and the next fold reads the account the revoke left there.
         p.Send(new BillingIdentitySetV1 { LegalName = "Jo Bloggs Trading", AddressLines = ["2 Low Rd"], Country = "IE", BillingEmail = "jo@x.com", SetAt = T0.AddMinutes(3) }, Tenant, Tenant, T0.AddMinutes(3));
         if (arrival != Arrival.Live)
             p.Repo.WithNoDelay();
@@ -320,6 +322,51 @@ public class CatchUpFoldTests(Store store)
                 Assert.That(after.GetValueOrDefault(id), Is.EqualTo(doc), $"{id} came out of the replay different");
             Assert.That(after.Keys, Is.EquivalentTo(before.Keys));
         });
+    }
+
+    [Test]
+    public void A_start_that_replays_over_the_last_index_never_lets_a_key_the_store_took_back_read_as_live_before_the_head()
+    {
+        const string node = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
+        const string admin = "a1b2c3d4-0000-4000-8000-000000000001";
+        string Old(char c) => new(c, 64);
+        var history = new (object Evt, string Correlation, string? Tenant, DateTime At)[]
+        {
+            (new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0),
+            (new RegistrationRequestedV1 { AgentLabel = "Claude Desktop", UserCode = "7HGDC6W7", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, Registration, null, T0),
+            (new RegistrationApprovedV1 { TenantId = Tenant, ApprovedAt = T0.AddMinutes(1) }, Registration, Tenant, T0.AddMinutes(1)),
+            (new ApiKeyGeneratedV1 { Hash = Old('a'), KeyLabel = "account page" }, Tenant, Tenant, T0.AddMinutes(1)),
+            (new Contracts.Events.Market.NodeRegisteredV1 { TenantId = Tenant, Name = "lab-a", KeyHash = Old('n'), RegisteredAt = T0.AddMinutes(1) }, node, Tenant, T0.AddMinutes(1)),
+            (new AdminKeyIssuedV1 { Hash = Old('d'), Label = "ops", IssuedAt = T0.AddMinutes(1) }, admin, null, T0.AddMinutes(1)),
+            (new ApiKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, Tenant, Tenant, T0.AddMinutes(2)),
+            (new Contracts.Events.Market.NodeKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, node, Tenant, T0.AddMinutes(2)),
+            (new AdminKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, admin, null, T0.AddMinutes(2)),
+            (new RegistrationClaimedV1 { TenantId = Tenant, KeyLabel = "Claude Desktop", ClaimedAt = T0.AddMinutes(3) }, Registration, Tenant, T0.AddMinutes(3)),
+        };
+
+        // The previous start: every key revoked and the registration claimed, the index left behind.
+        using (var previous = Projection(live: true))
+            foreach (var (evt, correlation, tenant, at) in history)
+                previous.Send(evt, correlation, tenant, at);
+        var before = Snapshot();
+
+        // This start: the same history from 0 over that index, a flush after every event, as the timer may fire at any of them.
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, correlation, tenant, at) in history)
+            {
+                again.Send(evt, correlation, tenant, at);
+                again.Repo.FlushAllTenants();
+                var step = evt.GetType().Name;
+                Assert.That((Stored(Tenant)?.KeyHash, Stored(node)?.KeyHash, Stored(admin, Platform)?.KeyHash), Is.EqualTo(((string?)null, (string?)null, (string?)null)),
+                    $"after {step} the index reads a key the store revoked as live");
+                Assert.That(Stored(Registration, Platform)?.Status, Is.EqualTo("claimed"), $"after {step} the index reads the claimed registration as open to a claim");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
     }
 
     // ── the checkpoint ───────────────────────────────────────────────────────

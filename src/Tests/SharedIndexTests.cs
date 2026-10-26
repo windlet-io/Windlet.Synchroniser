@@ -169,17 +169,15 @@ public class SharedIndexTests
             Assert.That(failure.ToString(), Does.Not.Contain(deviceCode));
         }
 
-        using (var buffered = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", Buffered, _log))
-        {
-            _es.BulkItemStatus[$"{platform}:{deviceCode}"] = 400;
-            buffered.Index(registration, platform);
-            buffered.FlushAllTenants();
-            _es.BulkItemStatus.Clear();
-            _es.BulkItemStatus[$"{platform}:{deviceCode}"] = 429;
-            buffered.Index(registration, platform);
-            buffered.FlushAllTenants();
-            _es.BulkItemStatus.Clear();
-        }
+        // A registration waits for the head (spec#128): the hand-over's flush is the one that sends it.
+        foreach (var status in new[] { 400, 429 })
+            using (var buffered = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", Buffered, _log))
+            {
+                _es.BulkItemStatus[$"{platform}:{deviceCode}"] = status;
+                buffered.Index(registration, platform);
+                buffered.WithNoDelay();
+                _es.BulkItemStatus.Clear();
+            }
 
         Assert.That(_log.Errors, Is.Not.Empty, "the failures were logged");
         Assert.That(_log.ToString(), Does.Not.Contain(deviceCode));
@@ -197,8 +195,9 @@ public class SharedIndexTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(repo.FlushAllTenants(), Is.True, "what can never land is dropped: the buffer drains and the checkpoint moves");
-            Assert.That(repo.PendingWrites, Is.Zero);
+            repo.WithNoDelay();   // a registration waits for the head (spec#128): the hand-over's flush sends it
+            Assert.That(repo.PendingWrites, Is.Zero, "what can never land is dropped: the buffer drains and the checkpoint moves");
+            Assert.That(repo.FlushAllTenants(), Is.True);
             Assert.That(_es.Has("windlet-platform", $"{Platform.SynchroniserService.PlatformTenantId}:r-1"), Is.True, "the good write lands");
             Assert.That(_log.ToString(), Does.Not.Contain("SECRET").And.Not.Contain("CODE-TAIL"), "no id, however it is quoted, in a log line");
         });

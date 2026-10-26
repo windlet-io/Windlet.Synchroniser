@@ -22,6 +22,15 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// </summary>
     protected override string LogId(string storedId) => Redacted(storedId);
 
+    /// <summary>
+    /// What the API's gate lets a key in by, and what its device flow mints a key from, waits for the head (spec#128): every
+    /// start replays from 0 over the last start's index, and a replayed account, administrator or node holding a key that was
+    /// later revoked or replaced (or a registration approved and later claimed) would open the door again from the flush
+    /// until the replay reached the event that took it.
+    /// </summary>
+    protected override bool HeldUntilLive(PlatformDoc doc) =>
+        doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration;
+
     public static string Redacted(string storedId) =>
         storedId.StartsWith(SynchroniserService.PlatformTenantId + ":", StringComparison.Ordinal)
             ? $"{SynchroniserService.PlatformTenantId}:sha256:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(storedId)))[..12].ToLowerInvariant()}"
