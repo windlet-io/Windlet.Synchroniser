@@ -83,7 +83,7 @@ cross-account read (a node's workloads, below) is a term query on the same index
 |---|---|---|---|
 | `Account` | the account, its id | `IndividualOnboardedV1` (kind individual, email), `OrganisationOnboardedV1` (kind organisation, name, owner, billing identity), `BillingIdentitySetV1` (the whole identity, replaced), `ApiKeyGeneratedV1` (`keyHash`, `keyLabel`, `keyCreatedAt` = `$applies`; a key claimed through a registration is recorded on the account's stream like one minted on the page), `ApiKeyRevokedV1` (the key cleared, the account open), `AccountClosedV1` (`closedAt`, the key cleared) | get-account; the API's key gate and the tenants root (by `keyHash`) |
 | `Registration` | `platform-001`, the registration id (the device code: never logged) | `RegistrationRequestedV1` (pending, `userCode`, `agentLabel`, `expiresAt`, `connection`, `credentialLifetime`), `RegistrationApprovedV1`, `RegistrationDeniedV1`, `RegistrationClaimedV1` (`status`, `tenantId` of the account that decided) | get-registration (by `userCode`), the device flow's polling and claim |
-| `AdminRegistration` | `platform-001`, the registration id | `AdminRegistrationRequestedV1`, `…ApprovedV1`, `…DeniedV1`, `…ClaimedV1` | the admin lane, when the API has one |
+| `AdminRegistration` | `platform-001`, the registration id | `AdminRegistrationRequestedV1`, `…ApprovedV1`, `…DeniedV1`, `…ClaimedV1` | the admin device flow and get-admin-registration |
 | `Administrator` | `platform-001`, the administrator's id | `AdminKeyIssuedV1` (born with the first key), `AdminKeyRevokedV1` | the admin lane's key gate |
 | `Feedback`, `SupportReply` | the account, the message id | `FeedbackSubmittedV1`, `SupportReplyPostedV1`, `SupportReplyPostedV2` (one document per message, written once: an id naming a document of another kind, or an earlier message with other words, is refused and logged) | the support thread, when the API serves it |
 | `Order` | the ordering account, the order id | Windlet.Market's `WindletMarket-Ordering-<order>`: `JobQueuedV1` (queued: size, image, args, deadline, floors, price, currency, sender) and `JobQueuedV2` (the same, with the host memory floor), `JobPlacedV1` (node id, name, its account, device), `JobStoppingV1` (`stoppingSince`), `NodeFactReportedV1` (the node's own fact: ImagePulling → pulling, JobStarted → running with `startedAt` and `job`, JobFinished/JobFailed/JobStopped → ended), `JobFailedV1` and `JobStoppedV1` (the market's end: no node in time, its node lost → outcome lost, a stop never confirmed) | get-orders, get-workloads, get-usage, get-node's workloads |
@@ -129,7 +129,7 @@ A key's `last_used_at` is not an event and never will be (it would append on eve
 
 ## What Windlet.Api's data reader queries
 
-Windlet.Api reads the accounts, their keys and the agents' registrations (`IAccountStore`, its
+Windlet.Api reads the accounts, their keys and the agents' registrations, the administrators' keys and their agents' registrations (`IAccountStore`, its
 `DataReader.Elastic/ElasticAccountStore`) and the orders and nodes (`IMarketStore`, its `ElasticMarketStore`) from this
 index. Every search is filtered on `docType.keyword`, and on `partition.keyword` unless said otherwise:
 
@@ -139,6 +139,10 @@ index. Every search is filtered on `docType.keyword`, and on `partition.keyword`
 | `TryFindTenantByApiKeyHashAsync(hash)`: the tenants root, the token endpoint's settle | a search across partitions: `docType` Account, `keyHash.keyword` = hash, no `closedAt`; the answer is the one `partition` the hits name (none, or more than one: no answer), confirmed by a GET of that Account |
 | `TryGetRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` Registration; its `connection` and `credentialLifetime` are the token answer's name and the key's lifetime |
 | `TryGetPendingRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` Registration, `userCode.keyword` = the normalised code (or, for an 8-symbol one, its `XXXX-XXXX` form), `status.keyword` pending (expired is derived from `expiresAt`) |
+| `TryGetAdminRegistrationAsync(id)` | GET `_id` `platform-001:{id}`, `docType` AdminRegistration; its `adminId` and `email` are the approver the admin key is issued to |
+| `TryGetPendingAdminRegistrationByUserCodeAsync(code)` | partition `platform-001`, `docType` AdminRegistration, `userCode.keyword` as for a Registration, `status.keyword` pending |
+| `TryFindAdministratorByKeyHashAsync(hash)`: the admin lane's key gate | partition `platform-001`, `docType` Administrator, `keyHash.keyword` = hash; the hit confirmed by a GET of `platform-001:{id}` (the search lags a refresh); the API opens the lane only while its `adminId` is on `AdminSubjects` |
+| `TryGetAdministratorsAsync()`: get-administrators | partition `platform-001`, `docType` Administrator (up to 200), those holding a `keyHash` and on `AdminSubjects` |
 | a node's key | a search across partitions: `docType` Node, `keyHash.keyword` = hash; the one hit confirmed by a GET of `{partition}:{id}` (the search lags a refresh), the account its `partition` |
 | an order, by id (run-job's duplicate check, stop-job, a node's facts) | a search across partitions: `docType` Order, `id.keyword` = the id; the ordering account is its `partition` |
 | get-orders (`phase`, `limit`), get-workloads | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
