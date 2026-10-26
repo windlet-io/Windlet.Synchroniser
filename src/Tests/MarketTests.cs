@@ -339,13 +339,14 @@ public class MarketTests
         Send(new NodeRetiredV1 { RetiredAt = T0.AddMinutes(5) }, NodeId, Host, T0.AddMinutes(5));
         Assert.That((Node().Status, Node().KeyHash, Node().RetiredAt, Node().Applies),
             Is.EqualTo(((string?)"retired", (string?)null, (DateTime?)T0.AddMinutes(5), T0.AddMinutes(5))));
+        Assert.That((Node().KeyCreatedAt, Node().KeyRevokedAt), Is.EqualTo(((DateTime?)T0.AddMinutes(2), (DateTime?)T0.AddMinutes(5))), "the key it held ends with the node, and is still known to have been issued");
 
         Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.Event),
             Is.EqualTo(new[] { "NodeOnboardingStartedV1", "NodeOnboardingStartedV1", "NodeOnboardedV1", "NodeOpenedV1", "NodeClosedV1", "NodeRetiredV1" }));
         Assert.That(_stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed), Is.Empty, "the node's lifecycle is the administrator's, not a fact the node acts on");
         Assert.That(ToldAdmin("NodeStatusChanged").Select(t => (t.Envelope["data"]!["node_id"]!.GetValue<string>(), t.Envelope["data"]!["node"]!.GetValue<string>(), t.Envelope["data"]!["status"]!.GetValue<string>())),
-            Is.EqualTo(new[] { (NodeId, "lab-a", "onboarding"), (NodeId, "lab-a", "onboarded"), (NodeId, "lab-a", "open"), (NodeId, "lab-a", "closed"), (NodeId, "lab-a", "retired") }),
-            "each status once on the admin feed; a token replaced while onboarding is no new status");
+            Is.EqualTo(new[] { (NodeId, "lab-a", "onboarding"), (NodeId, "lab-a", "onboarding"), (NodeId, "lab-a", "onboarded"), (NodeId, "lab-a", "open"), (NodeId, "lab-a", "closed"), (NodeId, "lab-a", "retired") }),
+            "each fact's status on the admin feed, a start whose document is already indexed (a token replaced, or a replay over the last index) included");
     }
 
     [Test]

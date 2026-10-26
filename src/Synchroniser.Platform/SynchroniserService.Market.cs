@@ -324,6 +324,7 @@ public partial class SynchroniserService
             held.TokenHash = e.TokenHash; held.ExpiresAt = e.ExpiresAt; held.Applies = at;
             Indexer.Index(held, account);
             TellNode(held, nameof(Market.NodeOnboardingStartedV1));
+            TellAdminStatus(held, NodeStatuses.Onboarding, at);
             return;
         }
         var doc = new PlatformDoc
@@ -333,7 +334,7 @@ public partial class SynchroniserService
         };
         Indexer.Index(doc, account);
         TellNode(doc, nameof(Market.NodeOnboardingStartedV1));
-        TellAdminStatus(doc);
+        TellAdminStatus(doc, NodeStatuses.Onboarding, at);
     }
 
     private void HandleNodeOnboardedV1(JsonElement data, JsonElement metadata) =>
@@ -350,18 +351,22 @@ public partial class SynchroniserService
         {
             var at = At(e.RetiredAt, ctx);
             doc.Status = NodeStatuses.Retired; doc.RetiredAt = at; doc.TokenHash = null; doc.ExpiresAt = null;
-            doc.KeyHash = null; doc.KeyCreatedAt = null;
+            if (doc.KeyHash is not null) doc.KeyRevokedAt = at;
+            doc.KeyHash = null;
             return at;
         }));
 
     /// <summary>
     /// A node's lifecycle status changed (onboarding, onboarded, open, closed, retired): told on the admin feed alone, as
-    /// <c>NodeStatusChanged</c> with the node's id, name and status, since only the administrators act on it.
+    /// <c>NodeStatusChanged</c> with the node's id, name and status, since only the administrators act on it. Told for every
+    /// fold of the fact, a replay over the last index included, so the feed never misses a status the checkpoint has not passed.
     /// </summary>
-    private void TellAdminStatus(PlatformDoc? doc)
+    private void TellAdminStatus(PlatformDoc? doc) => TellAdminStatus(doc, doc?.Status, doc?.Applies);
+
+    private void TellAdminStatus(PlatformDoc? doc, string? status, DateTime? at)
     {
-        if (doc is null) return;
-        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("NodeStatusChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["status"] = doc.Status }, doc.Id, doc.Applies, node: null, nodeOnly: false))]);
+        if (doc is null || status is null || at is null) return;
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("NodeStatusChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["status"] = status }, doc.Id, at.Value, node: null, nodeOnly: false))]);
     }
 
     /// <summary>Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state.</summary>
