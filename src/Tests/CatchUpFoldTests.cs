@@ -369,6 +369,46 @@ public class CatchUpFoldTests(Store store)
         Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
     }
 
+    [Test]
+    public void A_start_that_replays_a_fleet_nodes_lifecycle_over_the_last_index_never_reads_a_spent_token_or_a_retired_key_as_live()
+    {
+        const string fleet = "fleet-001";
+        const string node = "2e3d4c5b-6a7f-4e8d-9cab-1f2e3d4c5b6a";
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new Contracts.Events.Market.NodeOnboardingStartedV1 { TenantId = fleet, Name = "verda-a100-1", TokenHash = new string('a', 64), ExpiresAt = T0.AddHours(1), StartedAt = T0 }, T0),
+            (new Contracts.Events.Market.NodeOnboardingStartedV1 { TenantId = fleet, Name = "verda-a100-1", TokenHash = new string('b', 64), ExpiresAt = T0.AddHours(2), StartedAt = T0.AddMinutes(1) }, T0.AddMinutes(1)),
+            (new Contracts.Events.Market.NodeOnboardedV1 { KeyHash = new string('c', 64), OnboardedAt = T0.AddMinutes(2) }, T0.AddMinutes(2)),
+            (new Contracts.Events.Market.NodeOpenedV1 { OpenedAt = T0.AddMinutes(3) }, T0.AddMinutes(3)),
+            (new Contracts.Events.Market.NodeClosedV1 { ClosedAt = T0.AddMinutes(4) }, T0.AddMinutes(4)),
+            (new Contracts.Events.Market.NodeRetiredV1 { RetiredAt = T0.AddMinutes(5) }, T0.AddMinutes(5)),
+        };
+
+        // The previous start: the node onboarded, its token replaced, claimed, opened, closed and retired, the index left behind.
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, node, fleet, at);
+        var before = Snapshot();
+        Assert.That((Stored(node, fleet)?.Status, Stored(node, fleet)?.TokenHash, Stored(node, fleet)?.KeyHash), Is.EqualTo(((string?)"retired", (string?)null, (string?)null)));
+
+        // This start: the same history from 0 over that index, a flush after every event, as the timer may fire at any of them.
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, at) in history)
+            {
+                again.Send(evt, node, fleet, at);
+                again.Repo.FlushAllTenants();
+                var stored = Stored(node, fleet);
+                Assert.That((stored?.Status, stored?.TokenHash, stored?.KeyHash), Is.EqualTo(((string?)"retired", (string?)null, (string?)null)),
+                    $"after {evt.GetType().Name} the index reads a spent token or a retired key as live");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
+    }
+
     // ── the checkpoint ───────────────────────────────────────────────────────
 
     private sealed class SavedPositions : IPositionRepository
