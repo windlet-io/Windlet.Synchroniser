@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Windlet.Synchroniser.Contracts.Events.Accounting;
 using Market = Windlet.Synchroniser.Contracts.Events.Market;
@@ -132,6 +133,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(AdminRegistrationClaimedV1), (d, m) => FoldRegistration<AdminRegistrationClaimedV1>(d, m, DocTypes.AdminRegistration, (doc, e) => { doc.Status = "claimed"; doc.AdminId = e.AdminId; doc.ClaimedAt = e.ClaimedAt; }, e => e.ClaimedAt) },
         { nameof(AdminKeyIssuedV1), HandleAdminKeyIssuedV1 },
         { nameof(AdminKeyRevokedV1), HandleAdminKeyRevokedV1 },
+        // ── ConfiguringPlatform (Windlet.Accounting): the platform's settings, one document each in the platform's partition ──
+        { nameof(PlatformSettingSetV1), HandlePlatformSettingSetV1 },
         // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
         { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
         { nameof(Market.JobQueuedV2), HandleJobQueuedV2 },
@@ -333,6 +336,30 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         var e = data.ToEvent<AdminKeyRevokedV1>();
         doc.KeyHash = null; doc.KeyLabel = string.Empty; doc.KeyCreatedAt = null; doc.Applies = At(e.RevokedAt, ctx);
         Indexer.Index(doc, PlatformTenantId);
+    }
+
+    /// <summary>
+    /// A platform setting's value, one document per setting, searchable before the admin feed hears it as
+    /// <c>PlatformSettingSet</c> (its name, its value, who set it), so an administrator's page or agent told of it reads it.
+    /// </summary>
+    private void HandlePlatformSettingSetV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<PlatformSettingSetV1>();
+        if (string.IsNullOrWhiteSpace(e.Name)) { Logger.LogError("{Event} names no setting: not projected", nameof(PlatformSettingSetV1)); return; }
+        if (_dataReader.TryGet(e.Name, PlatformTenantId, out var held) && held.DocType != DocTypes.PlatformSetting)
+        {
+            Logger.LogError("{Event} names a {DocType} in the platform's partition: not projected over it", nameof(PlatformSettingSetV1), held.DocType);
+            return;
+        }
+        var at = At(e.SetAt, ctx);
+        Indexer.Index(new PlatformDoc
+        {
+            Id = e.Name, DocType = DocTypes.PlatformSetting, CorrelationId = ctx.CorrelationId, TenantId = null, Name = e.Name,
+            SettingValue = e.Value, AdminId = Text(e.AdminId), Applies = at
+        }, PlatformTenantId);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(PlatformTenantId);
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("PlatformSettingSet", new JsonObject { ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = Text(e.AdminId) }, e.Name, at, node: null, nodeOnly: false))]);
     }
 
     // ── helpers ──

@@ -27,6 +27,11 @@ public static class DocTypes
     /// node's id, in the operator's partition, folded from Windlet.Market's Hosting stream.
     /// </summary>
     public const string Node = "Node";
+    /// <summary>
+    /// One platform setting an administrator set (get-platform-settings, get-registry): id = the setting's name, in the platform's
+    /// partition, folded from Windlet.Accounting's ConfiguringPlatform stream. A setting never set has no document.
+    /// </summary>
+    public const string PlatformSetting = "PlatformSetting";
 }
 
 /// <summary>
@@ -94,8 +99,12 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? ApprovedAt { get; set; }
     public DateTime? DeniedAt { get; set; }
     public DateTime? ClaimedAt { get; set; }
-    /// <summary>AdminRegistration and Administrator: the administrator's id.</summary>
+    /// <summary>AdminRegistration and Administrator: the administrator's id. PlatformSetting: who set it.</summary>
     public string? AdminId { get; set; }
+
+    // ── PlatformSetting (platform partition, id = the setting's name, also in Name) ──
+    /// <summary>The setting's value as text, as the administrator set it; Applies is when.</summary>
+    public string? SettingValue { get; set; }
 
     // ── Feedback / SupportReply (account partition, id = the message id) ──
     public string? Message { get; set; }
