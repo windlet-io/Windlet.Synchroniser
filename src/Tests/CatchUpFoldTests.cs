@@ -370,6 +370,38 @@ public class CatchUpFoldTests(Store store)
     }
 
     [Test]
+    public void A_start_that_replays_a_platform_setting_over_the_last_index_never_serves_a_value_an_administrator_replaced_before_the_head()
+    {
+        const string quota = "registry.quota_bytes";
+        const string admin = "a1b2c3d4-0000-4000-8000-000000000001";
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new PlatformSettingSetV1 { Name = quota, Value = "107374182400", AdminId = admin, SetAt = T0 }, T0),
+            (new PlatformSettingSetV1 { Name = quota, Value = "214748364800", AdminId = admin, SetAt = T0.AddMinutes(1) }, T0.AddMinutes(1)),
+            (new PlatformSettingSetV1 { Name = quota, Value = "53687091200", AdminId = admin, SetAt = T0.AddMinutes(2) }, T0.AddMinutes(2)),
+        };
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, Platform, null, at);
+        var before = Snapshot();
+
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, at) in history)
+            {
+                again.Send(evt, Platform, null, at);
+                again.Repo.FlushAllTenants();
+                Assert.That(Stored(quota, Platform)?.SettingValue, Is.EqualTo("53687091200"), $"after the value set at {at:t} the index serves a value an administrator replaced");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
+    }
+
+    [Test]
     public void A_start_that_replays_a_fleet_nodes_lifecycle_over_the_last_index_never_reads_a_spent_token_or_a_retired_key_as_live()
     {
         const string fleet = "fleet-001";

@@ -41,7 +41,7 @@ projects and how to run it is [`README.md`](README.md). In short:
   joins a connection only to its own account's group or an organisation it owns; never widen it without a test.
 - Every read a fold depends on goes through the store (`TryGet`, `Find`), the write buffer first: never `MyElasticClient`
   around it. `CatchUpFrom` is 0 everywhere: every start replays the whole history, and what the key gate reads (accounts,
-  administrators, nodes, registrations) waits in the buffer for the hand-over (`HeldUntilLive`), never a catch-up flush.
+  administrators, nodes, registrations) and the platform's settings wait in the buffer for the hand-over (`HeldUntilLive`), never a catch-up flush.
 - No secret anywhere: a key is its hash, a registration id (a device code) never reaches a log line, the settings come from
   the environment, and `appsettings.dev.json` holds only the testbed's local defaults. No release and no version bump
   unasked.

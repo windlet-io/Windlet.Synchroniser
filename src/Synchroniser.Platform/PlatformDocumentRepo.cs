@@ -26,10 +26,13 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// What the API's gate lets a key in by, and what its device flow mints a key from, waits for the head (spec#128): every
     /// start replays from 0 over the last start's index, and a replayed account, administrator or node holding a key that was
     /// later revoked or replaced (or a registration approved and later claimed) would open the door again from the flush
-    /// until the replay reached the event that took it.
+    /// until the replay reached the event that took it. So does a platform setting (spec#148), which the API serves every account
+    /// as it stands: a replayed value an administrator later replaced would be served again until the replay reached the
+    /// replacement.
     /// </summary>
     protected override bool HeldUntilLive(PlatformDoc doc) =>
-        doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration;
+        doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration
+            or DocTypes.PlatformSetting;
 
     public static string Redacted(string storedId) =>
         storedId.StartsWith(SynchroniserService.PlatformTenantId + ":", StringComparison.Ordinal)

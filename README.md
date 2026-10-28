@@ -179,10 +179,11 @@ cd Synchroniser && dotnet run     # http://localhost:5185/synchub, GET /health (
 Elasticsearch on `:9200` and RabbitMQ on `:5672` (`BUS_LINK`, the change stream) with the testbed's well-known local defaults. Without `ASPNETCORE_ENVIRONMENT` (an image) only
 `appsettings.json` and the environment are read, under the same names; no secret is ever committed. `CatchUpFrom` is 0: every start replays `$all` from the beginning over the index the last
 start left (1 resumes from the position stream, 2 starts live). While it does, what the API's gate lets a key in by and
-its device flow mints a key from (the Account, Administrator, Node, Registration and AdminRegistration documents) stays in
-the write buffer and lands only at the hand-over to live (`PlatformDocumentRepo.HeldUntilLive`): the index keeps them as
-the last start left them, so a replayed key that was later revoked or replaced never reads as live in between
-(spec#128). The other documents flush on the interval as before.
+its device flow mints a key from (the Account, Administrator, Node, Registration and AdminRegistration documents), and the
+platform's settings it serves every account (PlatformSetting), stay in the write buffer and land only at the hand-over to
+live (`PlatformDocumentRepo.HeldUntilLive`): the index keeps them as the last start left them, so a replayed key that was
+later revoked or replaced never reads as live in between (spec#128), nor a setting's value an administrator replaced
+(spec#148). The other documents flush on the interval as before.
 
 The tests need nothing: the folds run over an in-memory store (`PlatformTests`), the store over a fake Elasticsearch
 (`DocumentRepoTests`, `SharedIndexTests`), the subscription's dispatch (`FoldAsync`: what is passed over, a lane's old account
