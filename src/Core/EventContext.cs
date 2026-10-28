@@ -4,8 +4,8 @@ namespace Windlet.Synchroniser.Core;
 
 /// <summary>
 /// What every Windlet projection needs from an event's metadata: the stream key, the tenant that owns it, when it applied, and
-/// who sent the command that caused it (sender-id and sender-kind, page | agent | admin | system; null when the
-/// command named none — one a component started itself, or one older than the sender).
+/// who sent the command that caused it (sender-id and sender-kind, person | agent | node | admin | system, as the edge read the
+/// credential, spec#149; null when the command named none — one a component started itself, or one older than the sender).
 /// </summary>
 public readonly record struct EventContext(string CorrelationId, string? TenantId, DateTime Applies, string? SenderId = null, string? SenderKind = null)
 {

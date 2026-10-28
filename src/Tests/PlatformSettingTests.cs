@@ -36,8 +36,8 @@ public class PlatformSettingTests
 
     private void Set(string value, DateTime at, string name = Quota)
     {
-        var evt = new PlatformSettingSetV1 { Name = name, Value = value, AdminId = Admin, SetAt = at };
-        var (data, meta) = Events.Of(evt, Platform, null, at);
+        var evt = new PlatformSettingSetV1 { Name = name, Value = value, SetAt = at };
+        var (data, meta) = Events.Of(evt, Platform, null, at, new Dictionary<string, string> { ["sender-id"] = Admin, ["sender-kind"] = "admin" });
         _sut.ProcessEventAppeared(nameof(PlatformSettingSetV1), data, meta);
     }
 
@@ -48,8 +48,8 @@ public class PlatformSettingTests
         Set("53687091200", T0.AddMinutes(1));
 
         var doc = _store[Quota, Platform];
-        Assert.That((doc.DocType, doc.Name, doc.SettingValue, doc.AdminId, doc.Applies, doc.TenantId),
-            Is.EqualTo((DocTypes.PlatformSetting, (string?)Quota, (string?)"53687091200", (string?)Admin, T0.AddMinutes(1), (string?)null)));
+        Assert.That((doc.DocType, doc.Name, doc.SettingValue, doc.SenderId, doc.SenderKind, doc.Applies, doc.TenantId),
+            Is.EqualTo((DocTypes.PlatformSetting, (string?)Quota, (string?)"53687091200", (string?)Admin, (string?)"admin", T0.AddMinutes(1), (string?)null)));
     }
 
     [Test]

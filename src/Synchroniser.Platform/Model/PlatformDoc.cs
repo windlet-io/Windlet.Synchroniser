@@ -99,11 +99,11 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? ApprovedAt { get; set; }
     public DateTime? DeniedAt { get; set; }
     public DateTime? ClaimedAt { get; set; }
-    /// <summary>AdminRegistration and Administrator: the administrator's id. PlatformSetting: who set it.</summary>
+    /// <summary>AdminRegistration and Administrator: the administrator's id.</summary>
     public string? AdminId { get; set; }
 
     // ── PlatformSetting (platform partition, id = the setting's name, also in Name) ──
-    /// <summary>The setting's value as text, as the administrator set it; Applies is when.</summary>
+    /// <summary>The setting's value as text, as the administrator set it; Applies is when, SenderId and SenderKind who.</summary>
     public string? SettingValue { get; set; }
 
     // ── Feedback / SupportReply (account partition, id = the message id) ──
@@ -153,7 +153,7 @@ public class PlatformDoc : IPartitionedDocument
     public string? ComputeApi { get; set; }
     public string? ComputeVersion { get; set; }
     public long? HostMemoryBytes { get; set; }
-    /// <summary>Who placed it, as the edge read the credential (person, agent, system).</summary>
+    /// <summary>Order: who placed it, as the edge read the credential. PlatformSetting: who set it, the event's sender (spec#149).</summary>
     public string? SenderId { get; set; }
     public string? SenderKind { get; set; }
     /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>

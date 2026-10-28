@@ -341,6 +341,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     /// <summary>
     /// A platform setting's value, one document per setting, searchable before the admin feed hears it as
     /// <c>PlatformSettingSet</c> (its name, its value, who set it), so an administrator's page or agent told of it reads it.
+    /// Who set it is the event's sender, in its metadata (spec#149), never a field of the event.
     /// </summary>
     private void HandlePlatformSettingSetV1(JsonElement data, JsonElement metadata)
     {
@@ -356,10 +357,10 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Index(new PlatformDoc
         {
             Id = e.Name, DocType = DocTypes.PlatformSetting, CorrelationId = ctx.CorrelationId, TenantId = null, Name = e.Name,
-            SettingValue = e.Value, AdminId = Text(e.AdminId), Applies = at
+            SettingValue = e.Value, SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, Applies = at
         }, PlatformTenantId);
         if (LiveProcessingStarted) Indexer.WaitForIndex(PlatformTenantId);
-        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("PlatformSettingSet", new JsonObject { ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = Text(e.AdminId) }, e.Name, at, node: null, nodeOnly: false))]);
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("PlatformSettingSet", new JsonObject { ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))]);
     }
 
     // ── helpers ──

@@ -163,11 +163,10 @@ public class AdminKeyRevokedV1
     public DateTime RevokedAt { get; set; }
 }
 
-/// <summary>A platform setting holds a new value (ConfiguringPlatform, the platform's stream; spec#148).</summary>
+/// <summary>A platform setting holds a new value (ConfiguringPlatform, the platform's stream; spec#148); who set it is the metadata's sender (spec#149).</summary>
 public class PlatformSettingSetV1
 {
     public string Name { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
-    public string AdminId { get; set; } = string.Empty;
     public DateTime SetAt { get; set; }
 }
