@@ -177,6 +177,7 @@ public class ObjectStoredV1
     public string Key { get; set; } = string.Empty;
     public long Bytes { get; set; }
     public long ReplacedBytes { get; set; }
+    public string Upload { get; set; } = string.Empty;
     public DateTime StoredAt { get; set; }
 }
 

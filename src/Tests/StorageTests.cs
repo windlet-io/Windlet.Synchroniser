@@ -171,10 +171,10 @@ public class StorageTests
     public void An_object_stored_is_a_document_of_the_account_a_replaced_key_is_one_document_and_a_deleted_one_is_gone()
     {
         Send(new ObjectStoredV1 { Key = "data/a.csv", Bytes = 1000, StoredAt = T0 }, Orderer, Orderer);
-        Send(new ObjectStoredV1 { Key = "data/a.csv", Bytes = 400, ReplacedBytes = 1000, StoredAt = T0.AddSeconds(1) }, Orderer, Orderer, T0.AddSeconds(1));
+        Send(new ObjectStoredV1 { Key = "data/a.csv", Bytes = 400, ReplacedBytes = 1000, Upload = "up2", StoredAt = T0.AddSeconds(1) }, Orderer, Orderer, T0.AddSeconds(1));
 
         var doc = _store[IdOf("data/a.csv"), Orderer];
-        Assert.That((doc.DocType, doc.Name, doc.ObjectBytes, doc.StoredAt), Is.EqualTo((DocTypes.StorageObject, "data/a.csv", (long?)400, (DateTime?)T0.AddSeconds(1))));
+        Assert.That((doc.DocType, doc.Name, doc.ObjectBytes, doc.StoredAt, doc.ObjectUpload), Is.EqualTo((DocTypes.StorageObject, "data/a.csv", (long?)400, (DateTime?)T0.AddSeconds(1), (string?)"up2")), "the upload that stored it, which a delete names");
         Assert.That(_hub.Told.Select(t => t.Message).OfType<StorageChanged>(), Is.Not.Empty);
 
         Send(new ObjectDeletedV1 { Key = "data/a.csv", Bytes = 400, DeletedAt = T0.AddSeconds(2) }, Orderer, Orderer, T0.AddSeconds(2));

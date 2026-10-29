@@ -230,7 +230,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Index(new PlatformDoc
         {
             Id = ObjectId(e.Key), DocType = DocTypes.StorageObject, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
-            Name = e.Key, ObjectBytes = e.Bytes, StoredAt = at
+            Name = e.Key, ObjectBytes = e.Bytes, ObjectUpload = Text(e.Upload), StoredAt = at
         }, account);
         TellStorage(account, nameof(ObjectStoredV1), at);
     }

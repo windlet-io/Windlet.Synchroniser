@@ -182,6 +182,7 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? OutputAt { get; set; }
     /// <summary>StorageObject: its size and when it was stored.</summary>
     public long? ObjectBytes { get; set; }
+    public string? ObjectUpload { get; set; }
     public DateTime? StoredAt { get; set; }
     /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>
     public DateTime? StoppingSince { get; set; }
