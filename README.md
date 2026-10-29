@@ -21,7 +21,7 @@ KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServic
                                    │                                                           _id {partition}:{id}, partition, docType
                                    ├─ the API's data reader reads by id and by search, held to a partition
                                    ├─▶ IPublishService.PublishToTenant ──▶ WindletHub /synchub group {account} ──▶ Windlet.Ui
-                                   │   AccountChanged · RegistrationChanged · SupportMessageChanged · OrderChanged · NodeChanged
+                                   │   AccountChanged · RegistrationChanged · SupportMessageChanged · OrderChanged · NodeChanged · StorageChanged
                                    │   (ids + status + event name, never data)
                                    └─▶ IChangeStream ──▶ RabbitMQ stream windlet-changes ──▶ Windlet.Api's /events/stream
                                        the market's facts as CloudEvents, one message per account that reads it
@@ -52,7 +52,8 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
-| `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's | queued, placed, a stop asked, pulling, started, ended |
+| `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's | queued, placed, the inputs resolved, a stop asked, pulling, the fetch told, started, ended, an output stored, listed, failed or forgotten |
+| `StorageChanged` | the account | an object stored or deleted (`ObjectStoredV1`, `ObjectDeletedV1`); the page re-reads get-storage |
 | `NodeChanged` (`node` name, `state`) | the operator | registered, key replaced or revoked, up, lost |
 
 Settings: `AllowedOrigins` (the site's
@@ -154,6 +155,9 @@ index. Every search is filtered on `docType.keyword`, and on `partition.keyword`
 | `TryFindAdministratorByKeyHashAsync(hash)`: the admin lane's key gate | partition `platform-001`, `docType` Administrator, `keyHash.keyword` = hash; the hit confirmed by a GET of `platform-001:{id}` (the search lags a refresh) |
 | `TryGetAdministratorsAsync()`: get-administrators | partition `platform-001`, `docType` Administrator with a `keyHash.keyword` (a revoked one keeps its document, keyless), up to 200 |
 | `TryGetPlatformSettingsAsync()`: get-platform-settings, get-registry | partition `platform-001`, `docType` PlatformSetting, up to 200; a setting with no document holds the API's catalogue default |
+| `TryListObjectsAsync(account, prefix, after, limit)`, `TryGetObjectAsync(account, key)`: get-storage, get-object-url and run-job's inputs | the account's partition, `docType` StorageObject, `name.keyword` the key (a key is at most 256 bytes, the index's `ignore_above`) |
+| `TryGetObjectBytesAsync(account)`, `TryGetOutputBytesAsync(account)`: the account's usage | a sum of `objectBytes` over its StorageObjects, and of `outputBytes` over its Orders whose `outputState.keyword` is stored |
+| `TryGetPendingOutputOrdersAsync()`: get-market-board, get-menu | every Order with `outputState.keyword` pending |
 | a node's key | a search across partitions: `docType` Node, `keyHash.keyword` = hash; the one hit confirmed by a GET of `{partition}:{id}` (the search lags a refresh), the account its `partition` |
 | an order, by id (run-job's duplicate check, stop-job, a node's facts) | a search across partitions: `docType` Order, `id.keyword` = the id; the ordering account is its `partition` |
 | get-orders (`phase`, `limit`), get-workloads | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |

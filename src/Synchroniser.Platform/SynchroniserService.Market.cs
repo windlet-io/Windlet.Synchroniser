@@ -161,9 +161,9 @@ public partial class SynchroniserService
                     doc.Job = Text(factData, "job") ?? doc.Id;
                     break;
                 case "InputsFetched":
-                    doc.FetchedObjects = Number(factData, "objects");
+                    doc.FetchedObjects = (int?)Number(factData, "objects");
                     doc.FetchedBytes = Number(factData, "bytes");
-                    doc.FetchedSeconds = Number(factData, "seconds");
+                    doc.FetchedSeconds = (int?)Number(factData, "seconds");
                     break;
                 case "JobFinished":
                     End(doc, OrderOutcomes.Finished, null, at);
@@ -214,7 +214,7 @@ public partial class SynchroniserService
 
     private static void ExpectOutput(PlatformDoc doc, bool wasEnded)
     {
-        if (!wasEnded && doc.Phase == OrderPhases.Ended && doc.StartedAt is not null && doc.Outcome is OrderOutcomes.Finished or OrderOutcomes.Stopped)
+        if (!wasEnded && doc.Phase == OrderPhases.Ended && doc.StartedAt is not null && doc.DiskBytes is not null && doc.Outcome is OrderOutcomes.Finished or OrderOutcomes.Stopped)
             doc.OutputState = OutputStates.Pending;
     }
 
@@ -244,7 +244,8 @@ public partial class SynchroniserService
             doc.OutputAt = at;
             return ("OutputsStored", new JsonObject
             {
-                ["order"] = doc.Id, ["bytes"] = e.Bytes, ["files"] = JsonNode.Parse(Flat.Json((e.Files ?? []).Take(OutputFilesTold))), ["files_truncated"] = e.FilesTruncated, ["seconds"] = e.Seconds
+                ["order"] = doc.Id, ["bytes"] = e.Bytes, ["files"] = new JsonArray((e.Files ?? []).Take(OutputFilesTold).Select(f => (JsonNode)new JsonObject { ["path"] = f.Path, ["bytes"] = f.Bytes }).ToArray()),
+                ["files_truncated"] = e.FilesTruncated || e.FileCount > (e.Files ?? []).Count, ["seconds"] = e.Seconds
             }, at);
         }, toNode: false);
 
@@ -280,7 +281,7 @@ public partial class SynchroniserService
             return ("OutputForgotten", new JsonObject { ["order"] = doc.Id }, at);
         }, toNode: false);
 
-    private static int? Number(JsonObject? o, string name) => o?[name] is JsonValue v && v.TryGetValue<int>(out var n) ? n : null;
+    private static long? Number(JsonObject? o, string name) => o?[name] is JsonValue v && v.TryGetValue<long>(out var n) ? n : null;
 
     private static void End(PlatformDoc doc, string outcome, string? reason, DateTime at)
     {
@@ -343,6 +344,8 @@ public partial class SynchroniserService
     private static JsonObject AdminOrderData(PlatformDoc order, JsonObject data)
     {
         data.Remove("args");
+        data.Remove("inputs");
+        data.Remove("files");
         data["account"] = order.TenantId;
         if (order.NodeId is { Length: > 0 } nodeId) data["node_id"] = nodeId;
         return data;

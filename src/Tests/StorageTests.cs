@@ -85,6 +85,27 @@ public class StorageTests
     }
 
     [Test]
+    public void An_admin_copy_of_a_queued_order_names_no_inputs_and_a_fetch_of_more_than_2_GiB_is_read()
+    {
+        Queue(inputs: ["data/"]);
+        Place();
+        Fact("InputsFetched", "f-big", new JsonObject { ["job"] = "j", ["objects"] = 1, ["bytes"] = 5_000_000_000L, ["seconds"] = 3 });
+        var admin = _stream.Appended.Single(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == "JobQueued").Envelope["data"]!.AsObject();
+        Assert.That(admin.ContainsKey("inputs"), Is.False);
+        Assert.That(Order.FetchedBytes, Is.EqualTo(5_000_000_000L));
+    }
+
+    [Test]
+    public void An_order_taken_before_disks_expects_no_output()
+    {
+        Send(new JobQueuedV1 { TenantId = Orderer, Size = "s", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.1, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer);
+        Send(new JobPlacedV1 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+        Fact("JobStarted", "f-start", seconds: 10);
+        Fact("JobFinished", "f-end", seconds: 20);
+        Assert.That(Order.OutputState, Is.Null);
+    }
+
+    [Test]
     public void The_nodes_fetch_is_folded_onto_the_order_and_told_as_the_fact_it_is()
     {
         Queue();
@@ -102,16 +123,19 @@ public class StorageTests
         Run();
         Assert.That(Order.OutputState, Is.EqualTo("pending"));
 
-        Send(new OutputsStoredV1 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1 }], FileCount = 2, FilesTruncated = true, Seconds = 12, StoredAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Send(new OutputsStoredV1 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1 }], FileCount = 2, FilesTruncated = false, Seconds = 12, StoredAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
         Send(new OutputListedV1 { From = 1, Files = [new OutputFile { Path = "b", Bytes = 2 }], ListedAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
 
         Assert.Multiple(() =>
         {
-            Assert.That((Order.OutputState, Order.OutputBytes, Order.OutputFileCount, Order.OutputSeconds, Order.OutputFilesTruncated), Is.EqualTo(("stored", (long?)4096, (int?)2, (int?)12, (bool?)true)));
+            Assert.That((Order.OutputState, Order.OutputBytes, Order.OutputFileCount, Order.OutputSeconds, Order.OutputFilesTruncated), Is.EqualTo(("stored", (long?)4096, (int?)2, (int?)12, (bool?)false)));
             Assert.That(JsonNode.Parse(Order.OutputFilesJson!)!.AsArray().Select(f => f!["Path"]!.GetValue<string>()), Is.EqualTo(new[] { "a", "b" }));
             var told = Told("OutputsStored").Single().Envelope["data"]!;
-            Assert.That((told["order"]!.GetValue<string>(), told["bytes"]!.GetValue<long>(), told["files"]!.AsArray().Count, told["files_truncated"]!.GetValue<bool>(), told["seconds"]!.GetValue<int>()), Is.EqualTo((OrderId, 4096L, 1, true, 12)));
+            Assert.That((told["order"]!.GetValue<string>(), told["bytes"]!.GetValue<long>(), told["files"]!.AsArray().Count, told["files_truncated"]!.GetValue<bool>(), told["seconds"]!.GetValue<int>()), Is.EqualTo((OrderId, 4096L, 1, true, 12)), "the told list is cut: one of two");
             Assert.That(_stream.Appended.Select(a => a.Envelope["type"]!.GetValue<string>()), Does.Not.Contain("OutputListed"));
+            Assert.That(told["files"]![0]!.AsObject().Select(p => p.Key), Is.EqualTo(new[] { "path", "bytes" }));
+            var admin = _stream.Appended.Single(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == "OutputsStored").Envelope["data"]!.AsObject();
+            Assert.That(admin.ContainsKey("files"), Is.False, "an admin copy names no renter's path");
         });
     }
 
