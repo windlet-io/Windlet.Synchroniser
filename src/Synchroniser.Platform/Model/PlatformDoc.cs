@@ -32,6 +32,11 @@ public static class DocTypes
     /// partition, folded from Windlet.Accounting's ConfiguringPlatform stream. A setting never set has no document.
     /// </summary>
     public const string PlatformSetting = "PlatformSetting";
+    /// <summary>
+    /// One object of an account's storage (get-storage, get-object-url, run-job's inputs): id = the key's SHA-256, the key in Name, in the
+    /// account's partition, folded from Windlet.Accounting's ManagingAccount stream. A deleted object has no document.
+    /// </summary>
+    public const string StorageObject = "StorageObject";
 }
 
 /// <summary>
@@ -156,6 +161,28 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>Order: who placed it, as the edge read the credential. PlatformSetting: who set it, the event's sender (spec#149).</summary>
     public string? SenderId { get; set; }
     public string? SenderKind { get; set; }
+    /// <summary>The disk the order keeps on its node, fixed with the size (null on an order taken before disks were asked).</summary>
+    public long? DiskBytes { get; set; }
+    /// <summary>The inputs as the renter named them (a JSON array of strings) and the objects they expanded to (a JSON array of key and bytes), fixed at ingest.</summary>
+    public string? InputsJson { get; set; }
+    public string? ResolvedInputsJson { get; set; }
+    /// <summary>What the node told it fetched before the start: objects, bytes and seconds.</summary>
+    public int? FetchedObjects { get; set; }
+    public long? FetchedBytes { get; set; }
+    public int? FetchedSeconds { get; set; }
+    /// <summary>none (null) | pending | stored | failed | forgotten: only an order that started and ended finished or stopped has one.</summary>
+    public string? OutputState { get; set; }
+    public long? OutputBytes { get; set; }
+    public int? OutputFileCount { get; set; }
+    /// <summary>The archive's files as the node listed them, at most 1,000 (a JSON array of path and bytes).</summary>
+    public string? OutputFilesJson { get; set; }
+    public bool? OutputFilesTruncated { get; set; }
+    public int? OutputSeconds { get; set; }
+    public string? OutputReason { get; set; }
+    public DateTime? OutputAt { get; set; }
+    /// <summary>StorageObject: its size and when it was stored.</summary>
+    public long? ObjectBytes { get; set; }
+    public DateTime? StoredAt { get; set; }
     /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>
     public DateTime? StoppingSince { get; set; }
 

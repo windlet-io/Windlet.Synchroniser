@@ -170,3 +170,19 @@ public class PlatformSettingSetV1
     public string Value { get; set; } = string.Empty;
     public DateTime SetAt { get; set; }
 }
+
+/// <summary>An object of the account's storage is stored: its key, its size, and what it replaced.</summary>
+public class ObjectStoredV1
+{
+    public string Key { get; set; } = string.Empty;
+    public long Bytes { get; set; }
+    public long ReplacedBytes { get; set; }
+    public DateTime StoredAt { get; set; }
+}
+
+public class ObjectDeletedV1
+{
+    public string Key { get; set; } = string.Empty;
+    public long Bytes { get; set; }
+    public DateTime DeletedAt { get; set; }
+}

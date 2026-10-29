@@ -49,3 +49,8 @@ public class NodeChanged : ChangeMessage
     public string Node { get; set; } = string.Empty;
     public string State { get; set; } = string.Empty;
 }
+
+/// <summary>An object of the account's storage was stored or deleted. The page re-reads get-storage.</summary>
+public class StorageChanged : ChangeMessage
+{
+}

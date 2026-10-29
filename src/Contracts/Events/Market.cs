@@ -133,3 +133,65 @@ public class NodeStateChangedV1
     public string State { get; set; } = string.Empty;
     public DateTime ChangedAt { get; set; }
 }
+
+/// <summary>An order taken with its size's disk and the inputs as the renter named them.</summary>
+public class JobQueuedV3 : JobQueuedV2
+{
+    public long DiskBytes { get; set; }
+    public List<string>? Inputs { get; set; }
+}
+
+/// <summary>The market placed the order, with the disk the order keeps on the node.</summary>
+public class JobPlacedV2 : JobPlacedV1
+{
+    public long DiskBytes { get; set; }
+}
+
+public class ResolvedInput
+{
+    public string Key { get; set; } = string.Empty;
+    public long Bytes { get; set; }
+}
+
+public class OutputFile
+{
+    public string Path { get; set; } = string.Empty;
+    public long Bytes { get; set; }
+}
+
+/// <summary>The objects the order's inputs expanded to, fixed at ingest.</summary>
+public class InputsResolvedV1
+{
+    public List<ResolvedInput>? Inputs { get; set; }
+    public DateTime ResolvedAt { get; set; }
+}
+
+/// <summary>The order's output archive is stored: its size and its first files.</summary>
+public class OutputsStoredV1
+{
+    public long Bytes { get; set; }
+    public List<OutputFile>? Files { get; set; }
+    public int FileCount { get; set; }
+    public bool FilesTruncated { get; set; }
+    public int Seconds { get; set; }
+    public DateTime StoredAt { get; set; }
+}
+
+/// <summary>Further files of the stored output, a hundred at a time, from the index the first listing stopped at.</summary>
+public class OutputListedV1
+{
+    public int From { get; set; }
+    public List<OutputFile>? Files { get; set; }
+    public DateTime ListedAt { get; set; }
+}
+
+public class OutputFailedV1
+{
+    public string Reason { get; set; } = string.Empty;
+    public DateTime FailedAt { get; set; }
+}
+
+public class OutputForgottenV1
+{
+    public DateTime ForgottenAt { get; set; }
+}

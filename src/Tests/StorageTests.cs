@@ -1,0 +1,159 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Windlet.Synchroniser.Contracts.Events.Accounting;
+using Windlet.Synchroniser.Contracts.Events.Market;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform;
+using Windlet.Synchroniser.Platform.Model;
+using Windlet.Synchroniser.Tests.Fakes;
+
+namespace Windlet.Synchroniser.Tests;
+
+public class StorageTests
+{
+    private const string Orderer = "acct-ada";
+    private const string Host = "acct-host";
+    private const string OrderId = "5b0c6a7e-1f2d-4c3b-9a8e-7d6c5b4a3f21";
+    private const string NodeId = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
+    private static readonly DateTime T0 = new(2026, 10, 29, 9, 0, 0, DateTimeKind.Utc);
+
+    private FakePlatformStore _store = null!;
+    private FakePublisher _hub = null!;
+    private FakeChangeStream _stream = null!;
+    private SynchroniserService _sut = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _store = new FakePlatformStore();
+        _hub = new FakePublisher();
+        _stream = new FakeChangeStream();
+        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), new RecordingLogger(), _stream);
+        _sut.StartLiveProcessing();
+    }
+
+    private void Send(object evt, string correlationId, string tenant, DateTime? at = null)
+    {
+        var (data, meta) = Events.Of(evt, correlationId, tenant, at ?? T0);
+        _sut.ProcessEventAppeared(evt.GetType().Name, data, meta);
+    }
+
+    private PlatformDoc Order => _store[OrderId, Orderer];
+    private List<(string TenantId, JsonObject Envelope)> Told(string type) => _stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == type).ToList();
+    private static string IdOf(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
+
+    private void Queue(long? disk = 107374182400, List<string>? inputs = null) => Send(new JobQueuedV3
+    {
+        TenantId = Orderer, Size = "gpu-24g", Image = "ghcr.io/example/train:1.2", MemoryBytes = 25769803776, ComputeApi = "cuda", PricePerSecond = 0.0004,
+        Currency = "EUR", QueuedAt = T0, DiskBytes = disk ?? 0, Inputs = inputs
+    }, OrderId, Orderer);
+
+    private void Place() => Send(new JobPlacedV2 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", DiskBytes = 107374182400, PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+
+    private void Fact(string type, string id, JsonObject? data = null, int seconds = 5)
+    {
+        var fact = new JsonObject { ["specversion"] = "1.0", ["id"] = id, ["source"] = "best-peer/lab-a", ["type"] = type, ["data"] = data ?? new JsonObject { ["job"] = "job-7", ["peer"] = "lab-a" } };
+        Send(new NodeFactReportedV1 { NodeId = NodeId, FactId = id, FactType = type, Fact = fact.ToJsonString(), ReportedAt = T0.AddSeconds(seconds) }, OrderId, Orderer, T0.AddSeconds(seconds));
+    }
+
+    private void Run(string end = "JobFinished")
+    {
+        Queue(inputs: ["data/"]);
+        Place();
+        Fact("JobStarted", "f-start", seconds: 10);
+        Fact(end, "f-end", seconds: 20);
+    }
+
+    [Test]
+    public void An_order_holds_its_disk_its_inputs_as_named_and_as_resolved_and_the_resolution_is_never_told_on_the_account_stream()
+    {
+        Queue(inputs: ["data/", "orders/6c1d7b8f-2e3a-4f4b-8c9d-8e7f6a5b4c3d/"]);
+        Send(new InputsResolvedV1 { Inputs = [new ResolvedInput { Key = "data/a.csv", Bytes = 10 }], ResolvedAt = T0 }, OrderId, Orderer);
+        Place();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Order.DiskBytes, Is.EqualTo(107374182400L));
+            Assert.That(Order.InputsJson, Is.EqualTo("[\"data/\",\"orders/6c1d7b8f-2e3a-4f4b-8c9d-8e7f6a5b4c3d/\"]"));
+            Assert.That(JsonNode.Parse(Order.ResolvedInputsJson!)!.AsArray().Single()!["Key"]!.GetValue<string>(), Is.EqualTo("data/a.csv"));
+            Assert.That(Told("JobQueued").Single().Envelope["data"]!["disk_bytes"]!.GetValue<long>(), Is.EqualTo(107374182400L));
+            Assert.That(Told("JobQueued").Single().Envelope["data"]!["inputs"]!.AsArray(), Has.Count.EqualTo(2));
+            Assert.That(Told("JobPlaced").Select(p => p.Envelope["data"]!["disk_bytes"]!.GetValue<long>()), Is.All.EqualTo(107374182400L));
+            Assert.That(_stream.Appended.Select(a => a.Envelope["type"]!.GetValue<string>()), Does.Not.Contain("InputsResolved"));
+        });
+    }
+
+    [Test]
+    public void The_nodes_fetch_is_folded_onto_the_order_and_told_as_the_fact_it_is()
+    {
+        Queue();
+        Place();
+        Fact("InputsFetched", "f-fetch", new JsonObject { ["job"] = "job-7", ["objects"] = 3, ["bytes"] = 300, ["seconds"] = 4 });
+
+        Assert.That((Order.FetchedObjects, Order.FetchedBytes, Order.FetchedSeconds), Is.EqualTo(((int?)3, (long?)300, (int?)4)));
+        Assert.That(Order.Phase, Is.EqualTo("queued"));
+        Assert.That(Told("InputsFetched"), Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void An_output_is_pending_from_the_end_of_a_run_that_started_and_stored_with_its_listing_and_the_rest_of_it_in_the_document()
+    {
+        Run();
+        Assert.That(Order.OutputState, Is.EqualTo("pending"));
+
+        Send(new OutputsStoredV1 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1 }], FileCount = 2, FilesTruncated = true, Seconds = 12, StoredAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Send(new OutputListedV1 { From = 1, Files = [new OutputFile { Path = "b", Bytes = 2 }], ListedAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.OutputState, Order.OutputBytes, Order.OutputFileCount, Order.OutputSeconds, Order.OutputFilesTruncated), Is.EqualTo(("stored", (long?)4096, (int?)2, (int?)12, (bool?)true)));
+            Assert.That(JsonNode.Parse(Order.OutputFilesJson!)!.AsArray().Select(f => f!["Path"]!.GetValue<string>()), Is.EqualTo(new[] { "a", "b" }));
+            var told = Told("OutputsStored").Single().Envelope["data"]!;
+            Assert.That((told["order"]!.GetValue<string>(), told["bytes"]!.GetValue<long>(), told["files"]!.AsArray().Count, told["files_truncated"]!.GetValue<bool>(), told["seconds"]!.GetValue<int>()), Is.EqualTo((OrderId, 4096L, 1, true, 12)));
+            Assert.That(_stream.Appended.Select(a => a.Envelope["type"]!.GetValue<string>()), Does.Not.Contain("OutputListed"));
+        });
+    }
+
+    [Test]
+    public void An_output_that_failed_or_was_forgotten_says_so_and_a_run_that_never_started_has_none()
+    {
+        Run("JobStopped");
+        Send(new OutputFailedV1 { Reason = "the store refused its output", FailedAt = T0.AddSeconds(40) }, OrderId, Orderer, T0.AddSeconds(40));
+        Assert.That((Order.OutputState, Order.OutputReason), Is.EqualTo(("failed", "the store refused its output")));
+        Assert.That(Told("OutputFailed").Single().Envelope["data"]!["reason"]!.GetValue<string>(), Is.EqualTo("the store refused its output"));
+
+        Send(new OutputForgottenV1 { ForgottenAt = T0.AddSeconds(50) }, OrderId, Orderer, T0.AddSeconds(50));
+        Assert.That(Order.OutputState, Is.EqualTo("forgotten"));
+        Assert.That(Told("OutputForgotten"), Has.Count.EqualTo(1));
+
+        var other = "7d2e8c9a-3f4b-4a5c-9dae-9f8a7b6c5d4e";
+        Send(new JobQueuedV3 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0, DiskBytes = 1 }, other, Orderer);
+        Send(new JobFailedV1 { Reason = "no node could take it before its deadline", EndedAt = T0.AddSeconds(5) }, other, Orderer, T0.AddSeconds(5));
+        Assert.That(_store[other, Orderer].OutputState, Is.Null);
+    }
+
+    [Test]
+    public void A_stop_the_market_ended_after_the_start_leaves_an_output_pending()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-start", seconds: 10);
+        Send(new JobStoppedV1 { Reason = "past its deadline_seconds; the node did not confirm in time", EndedAt = T0.AddSeconds(900) }, OrderId, Orderer, T0.AddSeconds(900));
+        Assert.That(Order.OutputState, Is.EqualTo("pending"));
+    }
+
+    [Test]
+    public void An_object_stored_is_a_document_of_the_account_a_replaced_key_is_one_document_and_a_deleted_one_is_gone()
+    {
+        Send(new ObjectStoredV1 { Key = "data/a.csv", Bytes = 1000, StoredAt = T0 }, Orderer, Orderer);
+        Send(new ObjectStoredV1 { Key = "data/a.csv", Bytes = 400, ReplacedBytes = 1000, StoredAt = T0.AddSeconds(1) }, Orderer, Orderer, T0.AddSeconds(1));
+
+        var doc = _store[IdOf("data/a.csv"), Orderer];
+        Assert.That((doc.DocType, doc.Name, doc.ObjectBytes, doc.StoredAt), Is.EqualTo((DocTypes.StorageObject, "data/a.csv", (long?)400, (DateTime?)T0.AddSeconds(1))));
+        Assert.That(_hub.Told.Select(t => t.Message).OfType<StorageChanged>(), Is.Not.Empty);
+
+        Send(new ObjectDeletedV1 { Key = "data/a.csv", Bytes = 400, DeletedAt = T0.AddSeconds(2) }, Orderer, Orderer, T0.AddSeconds(2));
+        Assert.That(_store.OfType(DocTypes.StorageObject), Is.Empty);
+    }
+}

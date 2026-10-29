@@ -102,6 +102,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 doc.KeyLabel = null;
                 doc.KeyCreatedAt = null;
             }, (e, ctx) => At(e.ClosedAt, ctx)) },
+        { nameof(ObjectStoredV1), HandleObjectStoredV1 },
+        { nameof(ObjectDeletedV1), HandleObjectDeletedV1 },
         // ── Support: the thread on an account, one document per message ──
         { nameof(FeedbackSubmittedV1), (d, m) =>
             {
@@ -138,7 +140,14 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
         { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
         { nameof(Market.JobQueuedV2), HandleJobQueuedV2 },
+        { nameof(Market.JobQueuedV3), HandleJobQueuedV3 },
         { nameof(Market.JobPlacedV1), HandleJobPlacedV1 },
+        { nameof(Market.JobPlacedV2), HandleJobPlacedV2 },
+        { nameof(Market.InputsResolvedV1), HandleInputsResolvedV1 },
+        { nameof(Market.OutputsStoredV1), HandleOutputsStoredV1 },
+        { nameof(Market.OutputListedV1), HandleOutputListedV1 },
+        { nameof(Market.OutputFailedV1), HandleOutputFailedV1 },
+        { nameof(Market.OutputForgottenV1), HandleOutputForgottenV1 },
         { nameof(Market.JobStoppingV1), HandleJobStoppingV1 },
         { nameof(Market.NodeFactReportedV1), HandleNodeFactReportedV1 },
         { nameof(Market.JobFailedV1), HandleJobFailedV1 },
@@ -210,6 +219,37 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         doc.Applies = appliesOf(e, ctx);
         Indexer.Index(doc, account);
         TellAccount(account, typeof(TEvent).Name, doc.Applies);
+    }
+
+    private void HandleObjectStoredV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<ObjectStoredV1>();
+        var account = AccountOf(ctx);
+        var at = At(e.StoredAt, ctx);
+        Indexer.Index(new PlatformDoc
+        {
+            Id = ObjectId(e.Key), DocType = DocTypes.StorageObject, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
+            Name = e.Key, ObjectBytes = e.Bytes, StoredAt = at
+        }, account);
+        TellStorage(account, nameof(ObjectStoredV1), at);
+    }
+
+    private void HandleObjectDeletedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<ObjectDeletedV1>();
+        var account = AccountOf(ctx);
+        Indexer.Remove(ObjectId(e.Key), account);
+        TellStorage(account, nameof(ObjectDeletedV1), At(e.DeletedAt, ctx));
+    }
+
+    private static string ObjectId(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
+
+    private void TellStorage(string account, string eventName, DateTime applies)
+    {
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _publisherService.PublishToTenant(account, new StorageChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);
     }
 
     /// <summary>A forgotten account's documents are gone: its open pages hear it, as of any other change.</summary>

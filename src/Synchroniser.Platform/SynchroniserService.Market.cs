@@ -30,6 +30,8 @@ public partial class SynchroniserService
     public const string AdminFeed = "admin-001";
 
     /// <summary>The market's reason when the node that ran an order was lost (Windlet.Market's Ordering.NodeLostReason): the order's outcome is lost.</summary>
+    public const int OutputFilesTold = 100;
+
     public const string NodeLostReason = "the node that ran it was lost";
 
     // ── Order (Ordering, the ordering account's partition, id = the order id) ──
@@ -43,8 +45,14 @@ public partial class SynchroniserService
         Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV2));
     }
 
+    private void HandleJobQueuedV3(JsonElement data, JsonElement metadata)
+    {
+        var e = data.ToEvent<Market.JobQueuedV3>();
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV3), e.DiskBytes, e.Inputs ?? []);
+    }
+
     /// <summary>An order taken, on either version: the second adds the host memory floor its node must give it.</summary>
-    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName)
+    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null)
     {
         var account = ctx.TenantId ?? Account(e.TenantId);
         if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
@@ -58,31 +66,45 @@ public partial class SynchroniserService
             Id = ctx.CorrelationId, DocType = DocTypes.Order, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
             Cloud = "windlet", Size = e.Size, Phase = OrderPhases.Queued, Attempt = 1, DeadlineSeconds = e.DeadlineSeconds, PricePerSecond = e.PricePerSecond,
             Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
-            ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind)
+            ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind),
+            DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs)
         };
         Indexer.Index(doc, account);
         TellOrder(doc, eventName);
-        TellAccountStream(doc, "JobQueued", new JsonObject
+        var queued = new JsonObject
         {
             ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["size"] = doc.Size, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
             ["attempt"] = doc.Attempt, ["receipt"] = Receipt(doc)
-        }, at, toNode: false);
+        };
+        if (diskBytes is { } disk) queued["disk_bytes"] = disk;
+        if (inputs is not null) queued["inputs"] = JsonNode.Parse(doc.InputsJson!);
+        TellAccountStream(doc, "JobQueued", queued, at, toNode: false);
     }
 
     private void HandleJobPlacedV1(JsonElement data, JsonElement metadata) =>
-        FoldOrder<Market.JobPlacedV1>(data, metadata, (doc, e, ctx) =>
+        FoldOrder<Market.JobPlacedV1>(data, metadata, (doc, e, ctx) => Placed(doc, e, ctx));
+
+    private void HandleJobPlacedV2(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.JobPlacedV2>(data, metadata, (doc, e, ctx) =>
         {
-            var at = At(e.PlacedAt, ctx);
-            doc.NodeId = e.NodeId; doc.NodeName = e.Node; doc.NodeTenantId = Account(e.NodeTenantId); doc.Device = e.Device; doc.PlacedAt = at;
-            var placed = new JsonObject
-            {
-                ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["device"] = doc.Device, ["image"] = doc.Image,
-                ["args"] = JsonNode.Parse(doc.ArgsJson ?? "[]"), ["memory_bytes"] = doc.MemoryBytes, ["size"] = doc.Size,
-                ["deadline_seconds"] = doc.DeadlineSeconds, ["receipt"] = Receipt(doc)
-            };
-            if (doc.HostMemoryBytes is { } floor) placed["host_memory_bytes"] = floor;
-            return ("JobPlaced", placed, at);
+            doc.DiskBytes = e.DiskBytes;
+            return Placed(doc, e, ctx);
         });
+
+    private static (string Type, JsonObject Data, DateTime At) Placed(PlatformDoc doc, Market.JobPlacedV1 e, EventContext ctx)
+    {
+        var at = At(e.PlacedAt, ctx);
+        doc.NodeId = e.NodeId; doc.NodeName = e.Node; doc.NodeTenantId = Account(e.NodeTenantId); doc.Device = e.Device; doc.PlacedAt = at;
+        var placed = new JsonObject
+        {
+            ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["device"] = doc.Device, ["image"] = doc.Image,
+            ["args"] = JsonNode.Parse(doc.ArgsJson ?? "[]"), ["memory_bytes"] = doc.MemoryBytes, ["size"] = doc.Size,
+            ["deadline_seconds"] = doc.DeadlineSeconds, ["receipt"] = Receipt(doc)
+        };
+        if (doc.HostMemoryBytes is { } floor) placed["host_memory_bytes"] = floor;
+        if (doc.DiskBytes is { } disk) placed["disk_bytes"] = disk;
+        return ("JobPlaced", placed, at);
+    }
 
     private void HandleJobStoppingV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.JobStoppingV1>(data, metadata, (doc, e, ctx) =>
@@ -104,7 +126,9 @@ public partial class SynchroniserService
         FoldOrder<Market.JobStoppedV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.EndedAt, ctx);
+            var wasEnded = doc.Phase == OrderPhases.Ended;
             End(doc, OrderOutcomes.Stopped, e.Reason, at);
+            ExpectOutput(doc, wasEnded);
             return ("JobStopped", Ended(doc), at);
         });
 
@@ -124,6 +148,7 @@ public partial class SynchroniserService
         try { fact = JsonNode.Parse(e.Fact) as JsonObject; } catch (JsonException) { }
         if (fact is null) Logger.LogError("{Event} {FactId} on order {Order} is not a CloudEvent object: the order is folded, nothing is re-told", nameof(Market.NodeFactReportedV1), e.FactId, doc.Id);
         var factData = fact?["data"] as JsonObject;
+        var wasEnded = doc.Phase == OrderPhases.Ended;
         if (doc.Phase != OrderPhases.Ended)
             switch (e.FactType)
             {
@@ -135,6 +160,11 @@ public partial class SynchroniserService
                     doc.StartedAt ??= at;
                     doc.Job = Text(factData, "job") ?? doc.Id;
                     break;
+                case "InputsFetched":
+                    doc.FetchedObjects = Number(factData, "objects");
+                    doc.FetchedBytes = Number(factData, "bytes");
+                    doc.FetchedSeconds = Number(factData, "seconds");
+                    break;
                 case "JobFinished":
                     End(doc, OrderOutcomes.Finished, null, at);
                     break;
@@ -145,6 +175,7 @@ public partial class SynchroniserService
                     End(doc, OrderOutcomes.Stopped, Text(factData, "reason") ?? "stopped by its client", at);
                     break;
             }
+        ExpectOutput(doc, wasEnded);
         doc.Applies = at;
         Indexer.Index(doc, account);
         TellOrder(doc, nameof(Market.NodeFactReportedV1));
@@ -169,7 +200,7 @@ public partial class SynchroniserService
     }
 
     /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
-    private void FoldOrder<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, (string Type, JsonObject Data, DateTime At)> apply)
+    private void FoldOrder<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, (string Type, JsonObject Data, DateTime At)> apply, bool toNode = true)
     {
         var ctx = EventContext.From(metadata);
         var account = AccountOf(ctx);
@@ -178,8 +209,78 @@ public partial class SynchroniserService
         doc.Applies = at;
         Indexer.Index(doc, account);
         TellOrder(doc, typeof(TEvent).Name);
-        TellAccountStream(doc, type, told, at, toNode: true);
+        TellAccountStream(doc, type, told, at, toNode);
     }
+
+    private static void ExpectOutput(PlatformDoc doc, bool wasEnded)
+    {
+        if (!wasEnded && doc.Phase == OrderPhases.Ended && doc.StartedAt is not null && doc.Outcome is OrderOutcomes.Finished or OrderOutcomes.Stopped)
+            doc.OutputState = OutputStates.Pending;
+    }
+
+    private void HandleInputsResolvedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.InputsResolvedV1), out var doc)) return;
+        var e = data.ToEvent<Market.InputsResolvedV1>();
+        doc.ResolvedInputsJson = Flat.Json(e.Inputs ?? []);
+        doc.Applies = At(e.ResolvedAt, ctx);
+        Indexer.Index(doc, account);
+        TellOrder(doc, nameof(Market.InputsResolvedV1));
+    }
+
+    private void HandleOutputsStoredV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.OutputsStoredV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.StoredAt, ctx);
+            doc.OutputState = OutputStates.Stored;
+            doc.OutputBytes = e.Bytes;
+            doc.OutputFileCount = e.FileCount;
+            doc.OutputFilesJson = Flat.Json(e.Files ?? []);
+            doc.OutputFilesTruncated = e.FilesTruncated;
+            doc.OutputSeconds = e.Seconds;
+            doc.OutputReason = null;
+            doc.OutputAt = at;
+            return ("OutputsStored", new JsonObject
+            {
+                ["order"] = doc.Id, ["bytes"] = e.Bytes, ["files"] = JsonNode.Parse(Flat.Json((e.Files ?? []).Take(OutputFilesTold))), ["files_truncated"] = e.FilesTruncated, ["seconds"] = e.Seconds
+            }, at);
+        }, toNode: false);
+
+    private void HandleOutputListedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.OutputListedV1), out var doc)) return;
+        var e = data.ToEvent<Market.OutputListedV1>();
+        var held = Flat.Parse<List<Market.OutputFile>>(doc.OutputFilesJson) ?? [];
+        doc.OutputFilesJson = Flat.Json(held.Take(e.From).Concat(e.Files ?? []).ToList());
+        doc.Applies = At(e.ListedAt, ctx);
+        Indexer.Index(doc, account);
+        TellOrder(doc, nameof(Market.OutputListedV1));
+    }
+
+    private void HandleOutputFailedV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.OutputFailedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.FailedAt, ctx);
+            doc.OutputState = OutputStates.Failed;
+            doc.OutputReason = e.Reason;
+            doc.OutputAt = at;
+            return ("OutputFailed", new JsonObject { ["order"] = doc.Id, ["reason"] = e.Reason }, at);
+        }, toNode: false);
+
+    private void HandleOutputForgottenV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.OutputForgottenV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.ForgottenAt, ctx);
+            doc.OutputState = OutputStates.Forgotten;
+            doc.OutputAt = at;
+            return ("OutputForgotten", new JsonObject { ["order"] = doc.Id }, at);
+        }, toNode: false);
+
+    private static int? Number(JsonObject? o, string name) => o?[name] is JsonValue v && v.TryGetValue<int>(out var n) ? n : null;
 
     private static void End(PlatformDoc doc, string outcome, string? reason, DateTime at)
     {
@@ -415,6 +516,14 @@ public static class OrderPhases
     public const string Pulling = "pulling";
     public const string Running = "running";
     public const string Ended = "ended";
+}
+
+public static class OutputStates
+{
+    public const string Pending = "pending";
+    public const string Stored = "stored";
+    public const string Failed = "failed";
+    public const string Forgotten = "forgotten";
 }
 
 public static class OrderOutcomes
