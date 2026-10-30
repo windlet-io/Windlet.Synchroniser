@@ -130,6 +130,13 @@ public class PlatformDoc : IPartitionedDocument
     public string? Outcome { get; set; }
     public string? Reason { get; set; }
     public int? Attempt { get; set; }
+    /// <summary>
+    /// The attempts its nodes failed before its job started, oldest first, as JSON: <c>[{"attempt","reason","ended_at","node_id"}]</c>.
+    /// The node's id is for the market's process manager, which never places it there again; an account never reads it.
+    /// </summary>
+    public string? AttemptsJson { get; set; }
+    /// <summary>When it was queued again after its node failed it: its deadline to be placed counts from here.</summary>
+    public DateTime? RequeuedAt { get; set; }
     public int? DeadlineSeconds { get; set; }
     /// <summary>The receipt: the size's price per second and its currency, fixed when the order was placed.</summary>
     public double? PricePerSecond { get; set; }

@@ -62,6 +62,18 @@ public class JobFailedV1
     public DateTime EndedAt { get; set; }
 }
 
+/// <summary>
+/// The order's node failed it before its job started, for the node's reason: the market queued it again as its next attempt,
+/// never to be placed on that node again.
+/// </summary>
+public class JobRequeuedV1
+{
+    public string NodeId { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public int Attempt { get; set; }
+    public DateTime RequeuedAt { get; set; }
+}
+
 /// <summary>The market ended the order as stopped: before placement, or a stop its node never confirmed.</summary>
 public class JobStoppedV1
 {

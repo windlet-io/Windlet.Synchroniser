@@ -29,9 +29,12 @@ public partial class SynchroniserService
     /// </summary>
     public const string AdminFeed = "admin-001";
 
-    /// <summary>The market's reason when the node that ran an order was lost (Windlet.Market's Ordering.NodeLostReason): the order's outcome is lost.</summary>
     public const int OutputFilesTold = 100;
 
+    /// <summary>
+    /// The market's reason when the node that ran an order was lost (Windlet.Market's Ordering.NodeLostReason), alone or followed by
+    /// what its last attempt says: the order's outcome is lost.
+    /// </summary>
     public const string NodeLostReason = "the node that ran it was lost";
 
     // ── Order (Ordering, the ordering account's partition, id = the order id) ──
@@ -118,9 +121,48 @@ public partial class SynchroniserService
         FoldOrder<Market.JobFailedV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.EndedAt, ctx);
-            End(doc, e.Reason == NodeLostReason ? OrderOutcomes.Lost : OrderOutcomes.Failed, e.Reason, at);
+            End(doc, e.Reason.StartsWith(NodeLostReason, StringComparison.Ordinal) ? OrderOutcomes.Lost : OrderOutcomes.Failed, e.Reason, at);
             return ("JobFailed", Ended(doc), at);
         });
+
+    /// <summary>
+    /// Its node failed the order before its job started: that node is told to stop it, in a copy kept to it, and the order is queued
+    /// again as its next attempt, off the node, the attempt kept with its reason. The account is told JobQueued once more, with the
+    /// attempt and why, so a page shows it waiting for another node; the admin feed's copy names the node that failed it; the node's
+    /// operator hears it left.
+    /// </summary>
+    private void HandleJobRequeuedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.JobRequeuedV1), out var doc)) return;
+        var e = data.ToEvent<Market.JobRequeuedV1>();
+        var at = At(e.RequeuedAt, ctx);
+        List<AccountEvent> told = [];
+        var operatorAccount = doc.NodeTenantId;
+        if (doc.NodeId is { Length: > 0 } node && operatorAccount is { Length: > 0 })
+            told.Add(new(operatorAccount, Envelope("JobStopping", new JsonObject { ["job"] = doc.Job ?? doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["reason"] = e.Reason }, doc.Id, at, node, nodeOnly: true)));
+        var attempts = doc.AttemptsJson is { } kept ? JsonNode.Parse(kept)!.AsArray() : [];
+        attempts.Add(new JsonObject { ["attempt"] = doc.Attempt ?? e.Attempt - 1, ["reason"] = e.Reason, ["ended_at"] = at, ["node_id"] = e.NodeId });
+        doc.AttemptsJson = attempts.ToJsonString();
+        doc.Phase = OrderPhases.Queued; doc.Attempt = e.Attempt; doc.RequeuedAt = at; doc.Applies = at;
+        doc.NodeId = null; doc.NodeName = null; doc.NodeTenantId = null; doc.Device = null; doc.PlacedAt = null; doc.StoppingSince = null;
+        Indexer.Index(doc, account);
+        TellOrder(doc, nameof(Market.JobRequeuedV1));
+        if (operatorAccount is { Length: > 0 } && operatorAccount != account)
+            _publisherService.PublishToTenant(operatorAccount, new OrderChanged { TenantId = operatorAccount, OrderId = doc.Id, Phase = doc.Phase, Event = nameof(Market.JobRequeuedV1), Applies = at }, LiveProcessingStarted);
+        var queued = new JsonObject
+        {
+            ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["size"] = doc.Size, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
+            ["attempt"] = doc.Attempt, ["reason"] = e.Reason, ["receipt"] = Receipt(doc)
+        };
+        if (doc.DiskBytes is { } disk) queued["disk_bytes"] = disk;
+        var admin = AdminCopy(doc, "JobQueued", queued, at);
+        admin.Envelope["data"]!["node_id"] = e.NodeId;
+        told.Add(new(account, Envelope("JobQueued", queued, doc.Id, at, node: null, nodeOnly: false)));
+        told.Add(admin);
+        _changes.Append(Recorded, told);
+    }
 
     private void HandleJobStoppedV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.JobStoppedV1>(data, metadata, (doc, e, ctx) =>

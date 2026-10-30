@@ -246,6 +246,42 @@ public class MarketTests
     }
 
     [Test]
+    public void An_order_its_node_failed_before_the_start_is_queued_again_off_the_node_and_the_node_alone_is_told_to_stop_it()
+    {
+        Queue();
+        Place();
+        _stream.Appended.Clear();
+        _stream.Positions.Clear();
+        _hub.Told.Clear();
+        Send(new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was stopped by its owner", Attempt = 2, RequeuedAt = T0.AddSeconds(20) }, OrderId, Orderer, T0.AddSeconds(20));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.Phase, Order.Attempt, Order.RequeuedAt, Order.QueuedAt), Is.EqualTo(((string?)"queued", (int?)2, (DateTime?)T0.AddSeconds(20), (DateTime?)T0)));
+            Assert.That((Order.NodeId, Order.NodeName, Order.NodeTenantId, Order.Device, Order.PlacedAt), Is.EqualTo(((string?)null, (string?)null, (string?)null, (string?)null, (DateTime?)null)));
+            var attempt = JsonNode.Parse(Order.AttemptsJson!)!.AsArray().Single()!;
+            Assert.That((attempt["attempt"]!.GetValue<int>(), attempt["reason"]!.GetValue<string>(), attempt["node_id"]!.GetValue<string>()), Is.EqualTo((1, "the node that ran it was stopped by its owner", NodeId)));
+
+            var stop = Told("JobStopping").Single();
+            Assert.That((stop.TenantId, stop.Envelope["windletnode"]!.GetValue<string>(), stop.Envelope["windletaudience"]!.GetValue<string>(), stop.Envelope["data"]!["peer"]!.GetValue<string>()),
+                Is.EqualTo((Host, NodeId, "node", "lab-a")), "the node that failed it stops what it may still pull; no one else reads it");
+            var queued = Told("JobQueued").Single();
+            Assert.That((queued.TenantId, queued.Envelope["data"]!["attempt"]!.GetValue<int>(), queued.Envelope["data"]!["reason"]!.GetValue<string>()),
+                Is.EqualTo((Orderer, 2, "the node that ran it was stopped by its owner")));
+            Assert.That(queued.Envelope.ContainsKey("windletnode") || queued.Envelope["data"]!.AsObject().ContainsKey("peer"), Is.False, "the orderer is not told which node");
+            Assert.That(ToldAdmin("JobQueued").Single().Envelope["data"]!["node_id"]!.GetValue<string>(), Is.EqualTo(NodeId), "the administrator sees which node failed it");
+            Assert.That(_stream.Positions, Has.Count.EqualTo(1), "all it tells in one append");
+            Assert.That(_hub.Told.Where(t => t.Message is OrderChanged).Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Host }), "the operator's get-node no longer lists it");
+        });
+
+        Place();
+        Send(new JobRequeuedV1 { NodeId = NodeId, Reason = SynchroniserService.NodeLostReason, Attempt = 3, RequeuedAt = T0.AddSeconds(40) }, OrderId, Orderer, T0.AddSeconds(40));
+        Assert.That(JsonNode.Parse(Order.AttemptsJson!)!.AsArray().Select(a => a!["attempt"]!.GetValue<int>()), Is.EqualTo(new[] { 1, 2 }));
+        Send(new JobFailedV1 { Reason = SynchroniserService.NodeLostReason + "; it was placed on 3 nodes and none could run it, so nothing was billed: order it again later", EndedAt = T0.AddSeconds(60) }, OrderId, Orderer, T0.AddSeconds(60));
+        Assert.That((Order.Phase, Order.Outcome), Is.EqualTo(((string?)"ended", (string?)"lost")), "its last node lost: lost");
+    }
+
+    [Test]
     public void An_order_no_node_took_fails_with_its_reason_and_tells_no_node()
     {
         Queue();

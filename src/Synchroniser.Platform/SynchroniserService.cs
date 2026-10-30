@@ -151,6 +151,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.JobStoppingV1), HandleJobStoppingV1 },
         { nameof(Market.NodeFactReportedV1), HandleNodeFactReportedV1 },
         { nameof(Market.JobFailedV1), HandleJobFailedV1 },
+        { nameof(Market.JobRequeuedV1), HandleJobRequeuedV1 },
         { nameof(Market.JobStoppedV1), HandleJobStoppedV1 },
         { nameof(Market.NodeRegisteredV1), HandleNodeRegisteredV1 },
         { nameof(Market.NodeKeyReplacedV1), HandleNodeKeyReplacedV1 },
