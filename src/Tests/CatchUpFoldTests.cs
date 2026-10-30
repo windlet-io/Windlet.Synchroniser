@@ -166,7 +166,9 @@ public class CatchUpFoldTests(Store store)
         p.Send(requeued, order, Tenant, T0.AddSeconds(2));
         if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
             p.Repo.FlushAllTenants();
+        p.Send(new Contracts.Events.Market.JobPlacedV1 { NodeId = first, Node = "lab-a", NodeTenantId = Other, Device = "gpu-0", PlacedAt = T0.AddSeconds(1) }, order, Tenant, T0.AddSeconds(1));
         p.Send(requeued, order, Tenant, T0.AddSeconds(2));
+        Assert.That(arrival == Arrival.Live ? Stored(order)!.NodeId : null, Is.Null, "the first attempt's placement delivered again leaves it queued");
         p.Send(new Contracts.Events.Market.JobPlacedV1 { NodeId = second, Node = "lab-b", NodeTenantId = Other, Device = "gpu-0", PlacedAt = T0.AddSeconds(3) }, order, Tenant, T0.AddSeconds(3));
         p.Send(requeued, order, Tenant, T0.AddSeconds(2));
         if (arrival != Arrival.Live)

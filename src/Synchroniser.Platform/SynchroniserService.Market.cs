@@ -94,8 +94,10 @@ public partial class SynchroniserService
             return Placed(doc, e, ctx);
         });
 
-    private static (string Type, JsonObject Data, DateTime At) Placed(PlatformDoc doc, Market.JobPlacedV1 e, EventContext ctx)
+    /// <summary>A placement on a node that failed the order since is an earlier attempt's, delivered again: not folded, nor told.</summary>
+    private static (string Type, JsonObject Data, DateTime At)? Placed(PlatformDoc doc, Market.JobPlacedV1 e, EventContext ctx)
     {
+        if (doc.AttemptsJson is { } kept && JsonNode.Parse(kept)!.AsArray().OfType<JsonObject>().Any(a => a["node_id"]?.GetValue<string>() == e.NodeId)) return null;
         var at = At(e.PlacedAt, ctx);
         doc.NodeId = e.NodeId; doc.NodeName = e.Node; doc.NodeTenantId = Account(e.NodeTenantId); doc.Device = e.Device; doc.PlacedAt = at;
         var placed = new JsonObject
@@ -256,12 +258,12 @@ public partial class SynchroniserService
     }
 
     /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
-    private void FoldOrder<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, (string Type, JsonObject Data, DateTime At)> apply, bool toNode = true)
+    private void FoldOrder<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, (string Type, JsonObject Data, DateTime At)?> apply, bool toNode = true)
     {
         var ctx = EventContext.From(metadata);
         var account = AccountOf(ctx);
         if (!Load(ctx.CorrelationId, account, DocTypes.Order, typeof(TEvent).Name, out var doc)) return;
-        var (type, told, at) = apply(doc, data.ToEvent<TEvent>(), ctx);
+        if (apply(doc, data.ToEvent<TEvent>(), ctx) is not var (type, told, at)) return;
         doc.Applies = at;
         Indexer.Index(doc, account);
         TellOrder(doc, typeof(TEvent).Name);
