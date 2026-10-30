@@ -131,8 +131,9 @@ public class PlatformDoc : IPartitionedDocument
     public string? Reason { get; set; }
     public int? Attempt { get; set; }
     /// <summary>
-    /// The attempts its nodes failed before its job started, oldest first, as JSON: <c>[{"attempt","reason","ended_at","node_id"}]</c>.
-    /// The node's id is for the market's process manager, which never places it there again; an account never reads it.
+    /// The attempts its nodes failed before its job started, oldest first, as JSON: <c>[{"attempt","reason","ended_at","node_id","node","node_tenant_id"}]</c>.
+    /// The node's id is for the market's process manager, which never places it there again, and the node is what a redelivery tells
+    /// to stop again; an account never reads them.
     /// </summary>
     public string? AttemptsJson { get; set; }
     /// <summary>When it was queued again after its node failed it: its deadline to be placed counts from here.</summary>

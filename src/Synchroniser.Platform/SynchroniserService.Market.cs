@@ -127,9 +127,10 @@ public partial class SynchroniserService
 
     /// <summary>
     /// Its node failed the order before its job started: that node is told to stop it, in a copy kept to it, and the order is queued
-    /// again as its next attempt, off the node, the attempt kept with its reason. The account is told JobQueued once more, with the
-    /// attempt and why, so a page shows it waiting for another node; the admin feed's copy names the node that failed it; the node's
-    /// operator hears it left.
+    /// again as its next attempt, off the node, the attempt kept with its reason and the node. The account is told JobQueued once more,
+    /// with the attempt and why, so a page shows it waiting for another node; the admin feed's copy names the node that failed it; the
+    /// node's operator hears it left. Told again from the kept attempt when it is delivered again: a document already at this attempt
+    /// (or past it, placed on another node since) is left as it is.
     /// </summary>
     private void HandleJobRequeuedV1(JsonElement data, JsonElement metadata)
     {
@@ -138,23 +139,36 @@ public partial class SynchroniserService
         if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.JobRequeuedV1), out var doc)) return;
         var e = data.ToEvent<Market.JobRequeuedV1>();
         var at = At(e.RequeuedAt, ctx);
-        List<AccountEvent> told = [];
-        var operatorAccount = doc.NodeTenantId;
-        if (doc.NodeId is { Length: > 0 } node && operatorAccount is { Length: > 0 })
-            told.Add(new(operatorAccount, Envelope("JobStopping", new JsonObject { ["job"] = doc.Job ?? doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["reason"] = e.Reason }, doc.Id, at, node, nodeOnly: true)));
+        var failed = e.Attempt - 1;
         var attempts = doc.AttemptsJson is { } kept ? JsonNode.Parse(kept)!.AsArray() : [];
-        attempts.Add(new JsonObject { ["attempt"] = doc.Attempt ?? e.Attempt - 1, ["reason"] = e.Reason, ["ended_at"] = at, ["node_id"] = e.NodeId });
-        doc.AttemptsJson = attempts.ToJsonString();
-        doc.Phase = OrderPhases.Queued; doc.Attempt = e.Attempt; doc.RequeuedAt = at; doc.Applies = at;
-        doc.NodeId = null; doc.NodeName = null; doc.NodeTenantId = null; doc.Device = null; doc.PlacedAt = null; doc.StoppingSince = null;
-        Indexer.Index(doc, account);
-        TellOrder(doc, nameof(Market.JobRequeuedV1));
-        if (operatorAccount is { Length: > 0 } && operatorAccount != account)
-            _publisherService.PublishToTenant(operatorAccount, new OrderChanged { TenantId = operatorAccount, OrderId = doc.Id, Phase = doc.Phase, Event = nameof(Market.JobRequeuedV1), Applies = at }, LiveProcessingStarted);
+        var attempt = attempts.OfType<JsonObject>().FirstOrDefault(a => a["attempt"]?.GetValue<int>() == failed);
+        if ((doc.Attempt ?? 1) < e.Attempt)
+        {
+            attempt = new JsonObject
+            {
+                ["attempt"] = failed, ["reason"] = e.Reason, ["ended_at"] = at, ["node_id"] = e.NodeId, ["node"] = doc.NodeName, ["node_tenant_id"] = doc.NodeTenantId
+            };
+            attempts.Add(attempt);
+            doc.AttemptsJson = attempts.ToJsonString();
+            doc.Phase = OrderPhases.Queued; doc.Attempt = e.Attempt; doc.RequeuedAt = at; doc.Applies = at;
+            doc.NodeId = null; doc.NodeName = null; doc.NodeTenantId = null; doc.Device = null; doc.PlacedAt = null; doc.StoppingSince = null;
+            Indexer.Index(doc, account);
+            TellOrder(doc, nameof(Market.JobRequeuedV1));
+            if (attempt["node_tenant_id"]?.GetValue<string>() is { Length: > 0 } left && left != account)
+                _publisherService.PublishToTenant(left, new OrderChanged { TenantId = left, OrderId = doc.Id, Phase = OrderPhases.Queued, Event = nameof(Market.JobRequeuedV1), Applies = at }, LiveProcessingStarted);
+        }
+        else if (attempt is null)
+        {
+            Logger.LogError("{Event} {Id} names attempt {Attempt}, which its document holds no record of: not told", nameof(Market.JobRequeuedV1), doc.Id, e.Attempt);
+            return;
+        }
+        List<AccountEvent> told = [];
+        if (attempt["node_tenant_id"]?.GetValue<string>() is { Length: > 0 } operatorAccount)
+            told.Add(new(operatorAccount, Envelope("JobStopping", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = attempt["node"]?.GetValue<string>(), ["reason"] = e.Reason }, doc.Id, at, e.NodeId, nodeOnly: true)));
         var queued = new JsonObject
         {
             ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["size"] = doc.Size, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
-            ["attempt"] = doc.Attempt, ["reason"] = e.Reason, ["receipt"] = Receipt(doc)
+            ["attempt"] = e.Attempt, ["reason"] = e.Reason, ["receipt"] = Receipt(doc)
         };
         if (doc.DiskBytes is { } disk) queued["disk_bytes"] = disk;
         var admin = AdminCopy(doc, "JobQueued", queued, at);

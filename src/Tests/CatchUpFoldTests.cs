@@ -153,6 +153,35 @@ public class CatchUpFoldTests(Store store)
     [TestCase(Arrival.Live)]
     [TestCase(Arrival.CaughtUpInOneFlush)]
     [TestCase(Arrival.CaughtUpWithAFlushInTheMiddle)]
+    public void An_order_its_node_failed_is_queued_again_once_and_placed_on_another_however_the_history_arrives_and_redelivers_it(Arrival arrival)
+    {
+        const string order = "6c1d7b8f-2a3e-4d4c-8b9f-8e7d6c5b4a32";
+        const string first = "2e3d4c5b-6a7f-4e8d-9cab-1a2b3c4d5e6f";
+        const string second = "3f4e5d6c-7b8a-4f9e-8dbc-2b3c4d5e6f7a";
+        using var p = Projection(live: arrival == Arrival.Live);
+
+        p.Send(new Contracts.Events.Market.JobQueuedV1 { TenantId = Tenant, Size = "gpu-24g", Image = "i", Args = ["a"], MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, order, Tenant, T0);
+        p.Send(new Contracts.Events.Market.JobPlacedV1 { NodeId = first, Node = "lab-a", NodeTenantId = Other, Device = "gpu-0", PlacedAt = T0.AddSeconds(1) }, order, Tenant, T0.AddSeconds(1));
+        var requeued = new Contracts.Events.Market.JobRequeuedV1 { NodeId = first, Reason = "the node that ran it was restarted", Attempt = 2, RequeuedAt = T0.AddSeconds(2) };
+        p.Send(requeued, order, Tenant, T0.AddSeconds(2));
+        if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle)
+            p.Repo.FlushAllTenants();
+        p.Send(requeued, order, Tenant, T0.AddSeconds(2));
+        p.Send(new Contracts.Events.Market.JobPlacedV1 { NodeId = second, Node = "lab-b", NodeTenantId = Other, Device = "gpu-0", PlacedAt = T0.AddSeconds(3) }, order, Tenant, T0.AddSeconds(3));
+        p.Send(requeued, order, Tenant, T0.AddSeconds(2));
+        if (arrival != Arrival.Live)
+            p.Repo.WithNoDelay();
+
+        var stored = Stored(order)!;
+        Assert.That((stored.Phase, stored.Attempt, stored.NodeId, stored.RequeuedAt), Is.EqualTo(((string?)"queued", (int?)2, (string?)second, (DateTime?)T0.AddSeconds(2))),
+            "a redelivery after the next placement leaves it placed");
+        Assert.That(System.Text.Json.Nodes.JsonNode.Parse(stored.AttemptsJson!)!.AsArray().Select(a => (a!["attempt"]!.GetValue<int>(), a["node_id"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (1, first) }));
+    }
+
+    [TestCase(Arrival.Live)]
+    [TestCase(Arrival.CaughtUpInOneFlush)]
+    [TestCase(Arrival.CaughtUpWithAFlushInTheMiddle)]
     public void An_agents_registration_and_the_key_it_claims_fold_onto_what_the_history_made_however_it_arrives(Arrival arrival)
     {
         using var p = Projection(live: arrival == Arrival.Live);

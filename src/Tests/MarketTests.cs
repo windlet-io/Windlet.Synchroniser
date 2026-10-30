@@ -274,7 +274,15 @@ public class MarketTests
             Assert.That(_hub.Told.Where(t => t.Message is OrderChanged).Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Host }), "the operator's get-node no longer lists it");
         });
 
+        _stream.Appended.Clear();
+        Send(new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was stopped by its owner", Attempt = 2, RequeuedAt = T0.AddSeconds(20) }, OrderId, Orderer, T0.AddSeconds(20));
+        Assert.That(JsonNode.Parse(Order.AttemptsJson!)!.AsArray(), Has.Count.EqualTo(1), "delivered again: the attempt is kept once");
+        Assert.That((Told("JobStopping").Single().TenantId, Told("JobQueued").Single().Envelope["data"]!["attempt"]!.GetValue<int>()), Is.EqualTo((Host, 2)),
+            "and told again, the node's stop with it, for a stream behind the document");
+
         Place();
+        Send(new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was stopped by its owner", Attempt = 2, RequeuedAt = T0.AddSeconds(20) }, OrderId, Orderer, T0.AddSeconds(20));
+        Assert.That((Order.Attempt, Order.NodeId), Is.EqualTo(((int?)2, (string?)NodeId)), "placed since: a redelivery leaves the placement");
         Send(new JobRequeuedV1 { NodeId = NodeId, Reason = SynchroniserService.NodeLostReason, Attempt = 3, RequeuedAt = T0.AddSeconds(40) }, OrderId, Orderer, T0.AddSeconds(40));
         Assert.That(JsonNode.Parse(Order.AttemptsJson!)!.AsArray().Select(a => a!["attempt"]!.GetValue<int>()), Is.EqualTo(new[] { 1, 2 }));
         Send(new JobFailedV1 { Reason = SynchroniserService.NodeLostReason + "; it was placed on 3 nodes and none could run it, so nothing was billed: order it again later", EndedAt = T0.AddSeconds(60) }, OrderId, Orderer, T0.AddSeconds(60));
