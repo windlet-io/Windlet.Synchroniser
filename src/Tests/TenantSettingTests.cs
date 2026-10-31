@@ -65,6 +65,21 @@ public class TenantSettingTests
     }
 
     [Test]
+    public void A_message_holding_the_settings_id_is_not_written_over()
+    {
+        var id = SynchroniserService.TenantSettingId(Upgrades);
+        var (data, meta) = Events.Of(new FeedbackSubmittedV1 { FeedbackId = id, Message = "hello" }, Tenant, Tenant, T0);
+        _sut.ProcessEventAppeared(nameof(FeedbackSubmittedV1), data, meta);
+        _hub.Told.Clear();
+
+        Set("automatic", T0.AddMinutes(1));
+
+        var doc = _store[id, Tenant];
+        Assert.That((doc.DocType, doc.Message, doc.SettingValue), Is.EqualTo((DocTypes.Feedback, (string?)"hello", (string?)null)));
+        Assert.That(_hub.Told, Is.Empty);
+    }
+
+    [Test]
     public void A_setting_for_an_account_never_onboarded_is_not_projected()
     {
         Set("automatic", T0, tenant: "never-onboarded");

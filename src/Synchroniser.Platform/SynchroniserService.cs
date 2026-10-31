@@ -406,7 +406,10 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("PlatformSettingSet", new JsonObject { ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))]);
     }
 
-    /// <summary>The id of one of an account's own settings in its partition: a prefix no other document there takes.</summary>
+    /// <summary>
+    /// The id of one of an account's own settings in its partition. A message's id is the client's, so one may take it first:
+    /// the fold then refuses the setting rather than write over the message.
+    /// </summary>
     public static string TenantSettingId(string name) => "setting:" + name;
 
     /// <summary>
@@ -421,6 +424,11 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         var account = AccountOf(ctx);
         if (string.IsNullOrWhiteSpace(e.Name)) { Logger.LogError("{Event} names no setting: not projected", nameof(TenantSettingSetV1)); return; }
         if (!Load(account, account, DocTypes.Account, nameof(TenantSettingSetV1), out _)) return;
+        if (_dataReader.TryGet(TenantSettingId(e.Name), account, out var held) && held.DocType != DocTypes.TenantSetting)
+        {
+            Logger.LogError("{Event} names a {DocType} in the account's partition: not projected over it", nameof(TenantSettingSetV1), held.DocType);
+            return;
+        }
         var at = At(e.SetAt, ctx);
         Indexer.Index(new PlatformDoc
         {
