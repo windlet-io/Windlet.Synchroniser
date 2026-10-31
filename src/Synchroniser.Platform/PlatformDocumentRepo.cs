@@ -32,7 +32,7 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// </summary>
     protected override bool HeldUntilLive(PlatformDoc doc) =>
         doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration
-            or DocTypes.PlatformSetting;
+            or DocTypes.PlatformSetting or DocTypes.TenantSetting;
 
     public static string Redacted(string storedId) =>
         storedId.StartsWith(SynchroniserService.PlatformTenantId + ":", StringComparison.Ordinal)

@@ -1,0 +1,75 @@
+using Windlet.Synchroniser.Contracts.Events.Accounting;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform;
+using Windlet.Synchroniser.Platform.Model;
+using Windlet.Synchroniser.Tests.Fakes;
+
+namespace Windlet.Synchroniser.Tests;
+
+/// <summary>
+/// An account's own settings (spec#148 decision 9, spec#134's automatic node upgrades first): one document per setting in the
+/// account's partition, the latest value its person or agent set, and the account told once it is searchable.
+/// </summary>
+public class TenantSettingTests
+{
+    private const string Tenant = "a8a1eb85-5c30-49b4-a240-98856a5c56c6";
+    private const string Upgrades = "node.upgrades";
+    private static readonly DateTime T0 = new(2026, 10, 31, 10, 0, 0, DateTimeKind.Utc);
+
+    private FakePlatformStore _store = null!;
+    private RecordingLogger _log = null!;
+    private FakePublisher _hub = null!;
+    private SynchroniserService _sut = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _store = new FakePlatformStore();
+        _log = new RecordingLogger();
+        _hub = new FakePublisher();
+        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, new FakeChangeStream());
+        _sut.StartLiveProcessing();
+        var (data, meta) = Events.Of(new IndividualOnboardedV1 { Email = "ada@example.com", OnboardedAt = T0.AddDays(-1) }, Tenant, Tenant, T0.AddDays(-1));
+        _sut.ProcessEventAppeared(nameof(IndividualOnboardedV1), data, meta);
+        _store.MadeSearchable.Clear();
+        _hub.Told.Clear();
+    }
+
+    private void Set(string value, DateTime at, string name = Upgrades, string tenant = Tenant)
+    {
+        var evt = new TenantSettingSetV1 { Name = name, Value = value, SetAt = at };
+        var (data, meta) = Events.Of(evt, tenant, tenant, at, new Dictionary<string, string> { ["sender-id"] = tenant, ["sender-kind"] = "agent" });
+        _sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
+    }
+
+    [Test]
+    public void A_setting_is_one_document_in_the_accounts_partition_holding_its_latest_value()
+    {
+        Set("automatic", T0);
+        Set("manual", T0.AddMinutes(1));
+
+        var doc = _store[SynchroniserService.TenantSettingId(Upgrades), Tenant];
+        Assert.That((doc.DocType, doc.Name, doc.SettingValue, doc.SenderId, doc.SenderKind, doc.Applies, doc.TenantId),
+            Is.EqualTo((DocTypes.TenantSetting, (string?)Upgrades, (string?)"manual", (string?)Tenant, (string?)"agent", T0.AddMinutes(1), (string?)Tenant)));
+        Assert.That(_store[Tenant, Tenant].DocType, Is.EqualTo(DocTypes.Account), "the account's own document is not written over");
+    }
+
+    [Test]
+    public void The_account_is_told_once_the_setting_is_searchable()
+    {
+        Set("automatic", T0);
+
+        var told = _hub.Told.Select(t => t.Message).OfType<AccountChanged>().Single();
+        Assert.That((told.TenantId, told.Event, told.Applies), Is.EqualTo((Tenant, nameof(TenantSettingSetV1), T0)));
+        Assert.That(_store.MadeSearchable, Does.Contain(Tenant));
+    }
+
+    [Test]
+    public void A_setting_for_an_account_never_onboarded_is_not_projected()
+    {
+        Set("automatic", T0, tenant: "never-onboarded");
+
+        Assert.That(_store.TryGet(SynchroniserService.TenantSettingId(Upgrades), "never-onboarded", out _), Is.False);
+        Assert.That(_hub.Told, Is.Empty);
+    }
+}

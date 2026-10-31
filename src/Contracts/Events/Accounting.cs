@@ -171,6 +171,14 @@ public class PlatformSettingSetV1
     public DateTime SetAt { get; set; }
 }
 
+/// <summary>One of the account's own settings holds a new value (ManagingAccount, the account's stream; spec#148 decision 9); who set it is the metadata's sender (spec#149).</summary>
+public class TenantSettingSetV1
+{
+    public string Name { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+    public DateTime SetAt { get; set; }
+}
+
 /// <summary>An object of the account's storage is stored: its key, its size, and what it replaced.</summary>
 public class ObjectStoredV1
 {

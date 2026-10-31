@@ -37,6 +37,12 @@ public static class DocTypes
     /// account's partition, folded from Windlet.Accounting's ManagingAccount stream. A deleted object has no document.
     /// </summary>
     public const string StorageObject = "StorageObject";
+    /// <summary>
+    /// One of an account's own settings its person or agent set (get-settings, the node's report-readings answer): id =
+    /// <c>setting:</c> and the setting's name, also in Name, in the account's partition, folded from Windlet.Accounting's
+    /// ManagingAccount stream. A setting never set has no document.
+    /// </summary>
+    public const string TenantSetting = "TenantSetting";
 }
 
 /// <summary>
@@ -107,8 +113,8 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>AdminRegistration and Administrator: the administrator's id.</summary>
     public string? AdminId { get; set; }
 
-    // ── PlatformSetting (platform partition, id = the setting's name, also in Name) ──
-    /// <summary>The setting's value as text, as the administrator set it; Applies is when, SenderId and SenderKind who.</summary>
+    // ── PlatformSetting (platform partition, id = the setting's name, also in Name); TenantSetting (the account's, id = setting:<name>) ──
+    /// <summary>The setting's value as text, as it was set; Applies is when, SenderId and SenderKind who.</summary>
     public string? SettingValue { get; set; }
 
     // ── Feedback / SupportReply (account partition, id = the message id) ──

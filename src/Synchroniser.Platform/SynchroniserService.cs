@@ -137,6 +137,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(AdminKeyRevokedV1), HandleAdminKeyRevokedV1 },
         // ── ConfiguringPlatform (Windlet.Accounting): the platform's settings, one document each in the platform's partition ──
         { nameof(PlatformSettingSetV1), HandlePlatformSettingSetV1 },
+        { nameof(TenantSettingSetV1), HandleTenantSettingSetV1 },
         // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
         { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
         { nameof(Market.JobQueuedV2), HandleJobQueuedV2 },
@@ -403,6 +404,31 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         }, PlatformTenantId);
         if (LiveProcessingStarted) Indexer.WaitForIndex(PlatformTenantId);
         _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("PlatformSettingSet", new JsonObject { ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))]);
+    }
+
+    /// <summary>The id of one of an account's own settings in its partition: a prefix no other document there takes.</summary>
+    public static string TenantSettingId(string name) => "setting:" + name;
+
+    /// <summary>
+    /// One of the account's own settings (spec#148 decision 9), one document per setting in the account's partition, searchable
+    /// before the account is told, so its page, its agent and its nodes' readings read the new value. Who set it is the event's
+    /// sender, in its metadata (spec#149). An account never declared takes none.
+    /// </summary>
+    private void HandleTenantSettingSetV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<TenantSettingSetV1>();
+        var account = AccountOf(ctx);
+        if (string.IsNullOrWhiteSpace(e.Name)) { Logger.LogError("{Event} names no setting: not projected", nameof(TenantSettingSetV1)); return; }
+        if (!Load(account, account, DocTypes.Account, nameof(TenantSettingSetV1), out _)) return;
+        var at = At(e.SetAt, ctx);
+        Indexer.Index(new PlatformDoc
+        {
+            Id = TenantSettingId(e.Name), DocType = DocTypes.TenantSetting, CorrelationId = ctx.CorrelationId, TenantId = account, Name = e.Name,
+            SettingValue = e.Value, SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, Applies = at
+        }, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        TellAccount(account, nameof(TenantSettingSetV1), at);
     }
 
     // ── helpers ──

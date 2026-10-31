@@ -27,7 +27,7 @@ repository's own that it holds every change to, and what its reviewer reads with
   that a query needs and no component raises is named in the README and on the slice's issue, never invented here.
 - Catching up folds exactly as live does (the store's contract in `Core/DocumentRepo`), and every start replays the whole
   history over the index the last start left. A document an outside reader acts on as it stands (what the API's key gate
-  and device flow read, and the platform's settings) waits in the write buffer for the hand-over to live (`HeldUntilLive`), so a replayed key the store
+  and device flow read, the platform's settings and an account's own) waits in the write buffer for the hand-over to live (`HeldUntilLive`), so a replayed key the store
   has since taken back never reads as live in between.
 - No secret in a document or a log: a key is a hash, a registration's id (a device code) is never logged. No secret in
   any file of the repository: the host reads the environment, and `appsettings.dev.json` holds only the testbed's local
