@@ -171,6 +171,8 @@ public class PlatformDoc : IPartitionedDocument
     public string? SenderKind { get; set; }
     /// <summary>The disk the order keeps on its node, fixed with the size (null on an order taken before disks were asked).</summary>
     public long? DiskBytes { get; set; }
+    /// <summary>The order's image's layers as the platform's registry holds them, written by the edge (null when the image is elsewhere): what market-pm holds a node's image bound to.</summary>
+    public long? ImageBytes { get; set; }
     /// <summary>The inputs as the renter named them (a JSON array of strings) and the objects they expanded to (a JSON array of key and bytes), fixed at ingest.</summary>
     public string? InputsJson { get; set; }
     public string? ResolvedInputsJson { get; set; }

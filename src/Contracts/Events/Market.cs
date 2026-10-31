@@ -153,6 +153,14 @@ public class JobQueuedV3 : JobQueuedV2
     public List<string>? Inputs { get; set; }
 }
 
+/// <summary>An order taken with its image's size from the platform's registry, and its size's disk when it has one.</summary>
+public class JobQueuedV4 : JobQueuedV2
+{
+    public long? DiskBytes { get; set; }
+    public long ImageBytes { get; set; }
+    public List<string>? Inputs { get; set; }
+}
+
 /// <summary>The market placed the order, with the disk the order keeps on the node.</summary>
 public class JobPlacedV2 : JobPlacedV1
 {

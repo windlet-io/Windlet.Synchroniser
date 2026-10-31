@@ -85,6 +85,23 @@ public class StorageTests
     }
 
     [Test]
+    public void An_order_taken_with_its_images_size_holds_it_with_or_without_a_disk()
+    {
+        Send(new JobQueuedV4
+        {
+            TenantId = Orderer, Size = "gpu-24g", Image = "registry.windlet.io/o/train:1", MemoryBytes = 25769803776, ComputeApi = "cuda", PricePerSecond = 0.0004,
+            Currency = "EUR", QueuedAt = T0, DiskBytes = 107374182400, ImageBytes = 9_050_000_000, Inputs = ["data/"]
+        }, OrderId, Orderer);
+        Assert.That((Order.ImageBytes, Order.DiskBytes, Order.InputsJson, Order.Phase), Is.EqualTo(((long?)9_050_000_000, (long?)107374182400, "[\"data/\"]", "queued")));
+        Assert.That(Told("JobQueued").Single().Envelope["data"]!["disk_bytes"]!.GetValue<long>(), Is.EqualTo(107374182400L));
+
+        const string other = "7d2e8c9f-3b4a-4e5d-9c0a-9f8e7d6c5b43";
+        Send(new JobQueuedV4 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0, ImageBytes = 1_000_000 }, other, Orderer);
+        var withoutDisk = _store[other, Orderer];
+        Assert.That((withoutDisk.ImageBytes, withoutDisk.DiskBytes, withoutDisk.InputsJson), Is.EqualTo(((long?)1_000_000, (long?)null, (string?)null)));
+    }
+
+    [Test]
     public void An_admin_copy_of_a_queued_order_names_no_inputs_and_a_fetch_of_more_than_2_GiB_is_read()
     {
         Queue(inputs: ["data/"]);

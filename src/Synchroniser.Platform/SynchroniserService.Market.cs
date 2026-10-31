@@ -54,8 +54,17 @@ public partial class SynchroniserService
         Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV3), e.DiskBytes, e.Inputs ?? []);
     }
 
-    /// <summary>An order taken, on either version: the second adds the host memory floor its node must give it.</summary>
-    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null)
+    private void HandleJobQueuedV4(JsonElement data, JsonElement metadata)
+    {
+        var e = data.ToEvent<Market.JobQueuedV4>();
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV4), e.DiskBytes, e.DiskBytes is null ? null : e.Inputs ?? [], e.ImageBytes);
+    }
+
+    /// <summary>
+    /// An order taken, on any version: the second adds the host memory floor its node must give it, the third its disk and inputs,
+    /// the fourth its image's size from the platform's registry, which market-pm holds a node's image bound to.
+    /// </summary>
+    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null)
     {
         var account = ctx.TenantId ?? Account(e.TenantId);
         if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
@@ -70,7 +79,7 @@ public partial class SynchroniserService
             Cloud = "windlet", Size = e.Size, Phase = OrderPhases.Queued, Attempt = 1, DeadlineSeconds = e.DeadlineSeconds, PricePerSecond = e.PricePerSecond,
             Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
             ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind),
-            DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs)
+            DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs), ImageBytes = imageBytes
         };
         Indexer.Index(doc, account);
         TellOrder(doc, eventName);
