@@ -202,9 +202,16 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
     /// <summary>
     /// Whether a buffered document waits for the hand-over to live instead of landing on a catch-up's flush: one an outside
     /// reader acts on as it stands (a key it lets in), whose replayed copy would read as true until the replay reaches the
-    /// event that changed it. None by default. A delete is never held: it can only take something away.
+    /// event that changed it. None by default.
     /// </summary>
     protected virtual bool HeldUntilLive(T doc) => false;
+
+    /// <summary>
+    /// Whether a buffered delete waits for the hand-over too: one of a document a later event may make again, so that the replayed
+    /// delete would take away what is true now until the replay reached that event. None by default: a delete mostly can only take
+    /// something away. The buffer holds a delete by its id alone, so this answers by the id.
+    /// </summary>
+    protected virtual bool DeleteHeldUntilLive(string id) => false;
 
     /// <summary>Creates <paramref name="indexName"/> if it does not already exist.</summary>
     protected void EnsureIndex(string indexName)
@@ -640,7 +647,7 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
             // document (Analysing: one regional index per exchange) flushes each to its own index.
             // Catching up, what waits for the head stays out of the pass (and keeps it from being clean).
             var writes = buffer.Docs
-                .Where(entry => NoDelay || entry.Value is null || !HeldUntilLive(entry.Value))
+                .Where(entry => NoDelay || (entry.Value is null ? !DeleteHeldUntilLive(entry.Key) : !HeldUntilLive(entry.Value)))
                 .Select(entry => new PendingWrite(entry.Key, entry.Value, entry.Value is null ? tenantIndex : ResolveWriteIndex(entry.Value, key), StoredId(entry.Key, key)))
                 .ToList();
             var keptBack = buffer.Docs.Count - writes.Count;

@@ -33,6 +33,7 @@ public class CatchUpFoldTests(Store store)
 {
     private const string Tenant = "be9e0176-d898-40a0-b558-eaa6f748b6aa";
     private const string Other = "c0ffee00-d898-40a0-b558-eaa6f748b6ab";
+    private const string TheWorkspace = "7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
     private const string Registration = "device-code-of-the-agent";
     private const string Platform = SynchroniserService.PlatformTenantId;
     private static readonly DateTime T0 = new(2026, 10, 23, 9, 0, 0, DateTimeKind.Utc);
@@ -398,6 +399,98 @@ public class CatchUpFoldTests(Store store)
 
         again.Repo.WithNoDelay();
         Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
+    }
+
+    [Test]
+    public void A_start_that_replays_a_removal_over_the_last_index_never_puts_out_a_member_who_came_back_before_the_head()
+    {
+        const string first = "a1b2c3d4-0000-4000-8000-000000000001";
+        const string second = "a1b2c3d4-0000-4000-8000-000000000002";
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new WorkspaceCreatedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0 }, T0),
+            (new MemberInvitedV1 { InvitationId = first, Email = "maria@example.com", WorkspaceName = "Acme", InvitedBy = Tenant, InvitedAt = T0.AddMinutes(1), ExpiresAt = T0.AddDays(14) }, T0.AddMinutes(1)),
+            (new MemberJoinedV1 { InvitationId = first, MemberId = Other, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddMinutes(2) }, T0.AddMinutes(2)),
+            (new MemberRemovedV1 { MemberId = Other, RemovedBy = Tenant, RemovedAt = T0.AddMinutes(3) }, T0.AddMinutes(3)),
+            (new MemberInvitedV1 { InvitationId = second, Email = "maria@example.com", WorkspaceName = "Acme", InvitedBy = Tenant, InvitedAt = T0.AddMinutes(4), ExpiresAt = T0.AddDays(14) }, T0.AddMinutes(4)),
+            (new MemberJoinedV1 { InvitationId = second, MemberId = Other, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddMinutes(5) }, T0.AddMinutes(5)),
+        };
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, TheWorkspace, TheWorkspace, at);
+        var before = Snapshot();
+
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, at) in history)
+            {
+                again.Send(evt, TheWorkspace, TheWorkspace, at);
+                again.Repo.FlushAllTenants();
+                var step = evt.GetType().Name;
+                Assert.That(Stored($"member:{Other}", TheWorkspace), Is.Not.Null, $"after {step} the gates read a current member as out");
+                Assert.That(Stored($"membership:{TheWorkspace}", Other), Is.Not.Null, $"after {step} their list lost a workspace they are in");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
+    }
+
+    [Test]
+    public void A_replayed_removal_of_a_member_who_stayed_out_takes_them_out_at_the_hand_over()
+    {
+        const string invitation = "a1b2c3d4-0000-4000-8000-000000000001";
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new WorkspaceCreatedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0 }, T0),
+            (new MemberJoinedV1 { InvitationId = invitation, MemberId = Other, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddMinutes(2) }, T0.AddMinutes(2)),
+        };
+        // The last start stopped with them in; the removal came while it was down.
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, TheWorkspace, TheWorkspace, at);
+
+        using var again = Projection(live: false);
+        foreach (var (evt, at) in history)
+            again.Send(evt, TheWorkspace, TheWorkspace, at);
+        again.Send(new MemberRemovedV1 { MemberId = Other, RemovedBy = Tenant, RemovedAt = T0.AddMinutes(3) }, TheWorkspace, TheWorkspace, T0.AddMinutes(3));
+        again.Repo.FlushAllTenants();
+        Assert.That(again.Repo.PendingWrites, Is.Positive, "what waits for the head stays in the buffer");
+
+        again.Repo.WithNoDelay();
+        Assert.That(Stored($"member:{Other}", TheWorkspace), Is.Null);
+        Assert.That(Stored($"membership:{TheWorkspace}", Other), Is.Null);
+    }
+
+    [TestCase(Arrival.Live)]
+    [TestCase(Arrival.CaughtUpInOneFlush)]
+    [TestCase(Arrival.CaughtUpWithAFlushInTheMiddle)]
+    public void A_close_finds_every_member_and_every_waiting_invitation_however_the_history_arrives(Arrival arrival)
+    {
+        const string joined = "a1b2c3d4-0000-4000-8000-000000000001";
+        const string waiting = "a1b2c3d4-0000-4000-8000-000000000002";
+        using var p = Projection(live: arrival == Arrival.Live);
+
+        p.Send(new WorkspaceCreatedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0 }, TheWorkspace, TheWorkspace, T0);
+        p.Send(new MemberInvitedV1 { InvitationId = joined, Email = "maria@example.com", WorkspaceName = "Acme", InvitedBy = Tenant, InvitedAt = T0, ExpiresAt = T0.AddDays(14) }, TheWorkspace, TheWorkspace, T0);
+        p.Send(new MemberJoinedV1 { InvitationId = joined, MemberId = Other, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddMinutes(1) }, TheWorkspace, TheWorkspace, T0.AddMinutes(1));
+        p.Send(new MemberInvitedV1 { InvitationId = waiting, Email = "luca@example.com", WorkspaceName = "Acme", InvitedBy = Tenant, InvitedAt = T0.AddMinutes(2), ExpiresAt = T0.AddDays(14) }, TheWorkspace, TheWorkspace, T0.AddMinutes(2));
+        if (arrival == Arrival.CaughtUpWithAFlushInTheMiddle) p.Repo.FlushAllTenants();
+        p.Send(new WorkspaceClosedV1 { ClosedBy = Tenant, ClosedAt = T0.AddDays(1) }, TheWorkspace, TheWorkspace, T0.AddDays(1));
+        if (arrival != Arrival.Live) p.Repo.WithNoDelay();
+
+        Assert.Multiple(() =>
+        {
+            foreach (var person in new[] { Tenant, Other })
+            {
+                Assert.That(Stored($"member:{person}", TheWorkspace), Is.Null, person);
+                Assert.That(Stored($"membership:{TheWorkspace}", person), Is.Null, person);
+            }
+            Assert.That(Stored(waiting, Platform)?.Status, Is.EqualTo("closed"));
+            Assert.That(Stored(joined, Platform)?.Status, Is.EqualTo("accepted"));
+        });
     }
 
     [Test]

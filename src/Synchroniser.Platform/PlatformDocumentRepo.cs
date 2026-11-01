@@ -38,6 +38,12 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
         doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration
             or DocTypes.PlatformSetting or DocTypes.TenantSetting or DocTypes.Member or DocTypes.Membership or DocTypes.Invitation;
 
+    /// <summary>
+    /// A person removed and later back is in now, and the replayed removal must not put them out until the replay reaches their
+    /// return: their Member and Membership keep how the last start left them, the deletes included, until the hand-over.
+    /// </summary>
+    protected override bool DeleteHeldUntilLive(string id) => id.StartsWith("member:", StringComparison.Ordinal) || id.StartsWith("membership:", StringComparison.Ordinal);
+
     public IReadOnlyList<PlatformDoc> MembersOf(string workspaceId) =>
         Find(workspaceId,
             q => q.Term(t => t.Field("docType.keyword").Value(DocTypes.Member)),
