@@ -162,22 +162,24 @@ public partial class SynchroniserService
 
     private void HandleInvitationEmailedV1(JsonElement data, JsonElement metadata)
     {
-        if (!Tenant(metadata, out _, out var workspace)) return;
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
         var e = data.ToEvent<InvitationEmailedV1>();
+        var at = At(e.EmailedAt, ctx);
         if (!Load(e.InvitationId, PlatformTenantId, DocTypes.Invitation, nameof(InvitationEmailedV1), out var doc)) return;
-        doc.EmailedAt = e.EmailedAt; doc.EmailError = null; doc.Applies = e.EmailedAt;
+        doc.EmailedAt = at; doc.EmailError = null; doc.Applies = at;
         Indexer.Index(doc, PlatformTenantId);
-        TellWorkspace(workspace, nameof(InvitationEmailedV1), e.EmailedAt);
+        TellWorkspace(workspace, nameof(InvitationEmailedV1), at);
     }
 
     private void HandleInvitationEmailRejectedV1(JsonElement data, JsonElement metadata)
     {
-        if (!Tenant(metadata, out _, out var workspace)) return;
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
         var e = data.ToEvent<InvitationEmailRejectedV1>();
+        var at = At(e.RejectedAt, ctx);
         if (!Load(e.InvitationId, PlatformTenantId, DocTypes.Invitation, nameof(InvitationEmailRejectedV1), out var doc)) return;
-        doc.EmailError = string.IsNullOrWhiteSpace(e.Reason) ? "refused" : e.Reason; doc.Applies = e.RejectedAt;
+        doc.EmailError = string.IsNullOrWhiteSpace(e.Reason) ? "refused" : e.Reason; doc.Applies = at;
         Indexer.Index(doc, PlatformTenantId);
-        TellWorkspace(workspace, nameof(InvitationEmailRejectedV1), e.RejectedAt);
+        TellWorkspace(workspace, nameof(InvitationEmailRejectedV1), at);
     }
 
     private void SetRole(string workspace, string person, string role, DateTime at)

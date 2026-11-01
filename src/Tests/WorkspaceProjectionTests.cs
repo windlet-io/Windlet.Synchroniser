@@ -145,6 +145,21 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
+    public void An_invitations_email_with_no_time_of_its_own_reads_at_the_events_time()
+    {
+        const string second = "a1b2c3d4-0000-4000-8000-000000000002";
+        Open();
+        Invite();
+        Invite(second, "luca@example.com");
+
+        Send(new InvitationEmailedV1 { InvitationId = Invitation }, T0.AddMinutes(6));
+        Send(new InvitationEmailRejectedV1 { InvitationId = second, Reason = "HTTP 400" }, T0.AddMinutes(7));
+
+        Assert.That((Find(Invitation, Platform)!.EmailedAt, Find(Invitation, Platform)!.Applies), Is.EqualTo(((DateTime?)T0.AddMinutes(6), T0.AddMinutes(6))));
+        Assert.That(Find(second, Platform)!.Applies, Is.EqualTo(T0.AddMinutes(7)));
+    }
+
+    [Test]
     public void A_declined_or_withdrawn_invitation_reads_so_and_makes_nobody_a_member()
     {
         Open();
