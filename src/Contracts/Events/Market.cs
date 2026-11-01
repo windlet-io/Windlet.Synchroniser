@@ -161,6 +161,16 @@ public class JobQueuedV4 : JobQueuedV2
     public List<string>? Inputs { get; set; }
 }
 
+/// <summary>An order taken with a network and the sites the edge read for it (spec#211); it always has a disk. V5 is held for spec#201.</summary>
+public class JobQueuedV6 : JobQueuedV2
+{
+    public long DiskBytes { get; set; }
+    public long? ImageBytes { get; set; }
+    public List<string>? Inputs { get; set; }
+    public string Network { get; set; } = string.Empty;
+    public List<string>? Sites { get; set; }
+}
+
 /// <summary>The market placed the order, with the disk the order keeps on the node.</summary>
 public class JobPlacedV2 : JobPlacedV1
 {

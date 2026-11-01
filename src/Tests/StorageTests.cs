@@ -85,6 +85,34 @@ public class StorageTests
     }
 
     [Test]
+    public void An_order_taken_with_a_network_holds_it_and_its_node_is_told_it_when_it_is_placed()
+    {
+        Send(new JobQueuedV6
+        {
+            TenantId = Orderer, Size = "gpu-24g", Image = "ollama/ollama:0.5", MemoryBytes = 25769803776, ComputeApi = "cuda", PricePerSecond = 0.0004,
+            Currency = "EUR", QueuedAt = T0, DiskBytes = 107374182400, Network = "sites", Sites = ["pypi.org", "huggingface.co"]
+        }, OrderId, Orderer);
+        Assert.That((Order.Network, Order.SitesJson, Order.DiskBytes, Order.ImageBytes), Is.EqualTo(("sites", "[\"pypi.org\",\"huggingface.co\"]", (long?)107374182400, (long?)null)));
+
+        Send(new JobPlacedV2 { NodeId = "n-1", Node = "lab-a", NodeTenantId = Orderer, Device = "gpu-0", DiskBytes = 107374182400, PlacedAt = T0 }, OrderId, Orderer);
+        var told = Told("JobPlaced").Single().Envelope["data"]!;
+        Assert.That(told["network"]!.GetValue<string>(), Is.EqualTo("sites"));
+        Assert.That(told["sites"]!.AsArray().Select(s => s!.GetValue<string>()), Is.EqualTo(new[] { "pypi.org", "huggingface.co" }));
+    }
+
+    [Test]
+    public void An_order_taken_with_no_network_tells_its_node_none()
+    {
+        Send(new JobQueuedV3
+        {
+            TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0, DiskBytes = 1000
+        }, OrderId, Orderer);
+        Send(new JobPlacedV2 { NodeId = "n-1", Node = "lab-a", NodeTenantId = Orderer, Device = "gpu-0", DiskBytes = 1000, PlacedAt = T0 }, OrderId, Orderer);
+        var told = Told("JobPlaced").Single().Envelope["data"]!;
+        Assert.That((told["network"], told["sites"]), Is.EqualTo(((System.Text.Json.Nodes.JsonNode?)null, (System.Text.Json.Nodes.JsonNode?)null)));
+    }
+
+    [Test]
     public void An_order_taken_with_its_images_size_holds_it_with_or_without_a_disk()
     {
         Send(new JobQueuedV4
