@@ -17,14 +17,14 @@ using Windlet.Synchroniser.Services;
 namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
-/// The UI's live channel (/synchub) opens only the groups of the accounts a session's person may see: their own, and an
-/// organisation they own. Anyone else joins nothing, whatever id they send.
+/// The UI's live channel (/synchub) opens only the groups of the accounts a session's person may see: their own, and a
+/// workspace they are a member of. Anyone else joins nothing, whatever id they send.
 /// </summary>
 public class HubTests
 {
     private const string Tenant = "6f2a1c4e-1111-4bbb-9ccc-000000000001";
     private const string Other = "6f2a1c4e-1111-4bbb-9ccc-000000000002";
-    private const string Organisation = "7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    private const string Workspace = "7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
 
     private static ClaimsPrincipal Session(string subject) => new(new ClaimsIdentity([new Claim("sub", subject)], "Bearer"));
 
@@ -51,7 +51,7 @@ public class HubTests
     public async Task Joining_adds_the_connection_to_its_own_group_only()
     {
         var groups = new RecordingGroups();
-        var hub = new WindletHub(NullLogger<WindletHub>.Instance, new Owners()) { Context = new Connection(Session(Tenant)), Groups = groups };
+        var hub = new WindletHub(NullLogger<WindletHub>.Instance, new Members(), new HubConnections()) { Context = new Connection(Session(Tenant)), Groups = groups };
 
         await hub.JoinTenantGroup(Other);
         await hub.JoinTenantGroup(Tenant);
@@ -60,31 +60,53 @@ public class HubTests
     }
 
     [Test]
-    public async Task An_organisations_owner_joins_its_group_and_a_stranger_does_not()
+    public async Task A_workspaces_member_joins_its_group_and_a_stranger_does_not()
     {
-        var owners = new Owners { (Tenant, Organisation) };
+        var members = new Members { (Tenant, Workspace) };
         var groups = new RecordingGroups();
-        var owner = new WindletHub(NullLogger<WindletHub>.Instance, owners) { Context = new Connection(Session(Tenant)), Groups = groups };
-        var stranger = new WindletHub(NullLogger<WindletHub>.Instance, owners) { Context = new Connection(Session(Other)), Groups = groups };
+        var member = new WindletHub(NullLogger<WindletHub>.Instance, members, new HubConnections()) { Context = new Connection(Session(Tenant)), Groups = groups };
+        var stranger = new WindletHub(NullLogger<WindletHub>.Instance, members, new HubConnections()) { Context = new Connection(Session(Other)), Groups = groups };
 
-        await owner.JoinTenantGroup(Organisation.ToUpperInvariant());
-        await stranger.JoinTenantGroup(Organisation);
+        await member.JoinTenantGroup(Workspace.ToUpperInvariant());
+        await stranger.JoinTenantGroup(Workspace);
 
-        Assert.That(groups.Added, Is.EqualTo(new[] { Organisation }), "the owner once, lowercased; never the stranger");
-        Assert.That(await WindletHub.OrganisationGroupAsync(null, Organisation, owners), Is.Null, "no session, no group");
+        Assert.That(groups.Added, Is.EqualTo(new[] { Workspace }), "the member once, lowercased; never the stranger");
+        Assert.That(await WindletHub.WorkspaceGroupAsync(null, Workspace, members), Is.Null, "no session, no group");
     }
 
     [Test]
-    public void An_organisation_is_its_owners_while_it_is_open_and_never_another_kind_of_account()
+    public void A_member_is_read_from_that_persons_member_document_of_that_workspace_and_no_other()
     {
-        PlatformDoc Account(string kind = "organisation", string owner = Tenant, DateTime? closed = null, string id = Organisation) =>
-            new() { Id = id, DocType = DocTypes.Account, Kind = kind, OwnerId = owner, ClosedAt = closed };
-        Assert.That(ElasticOrganisationOwners.Owns(Account(), Tenant, Organisation), Is.True);
-        Assert.That(ElasticOrganisationOwners.Owns(Account(owner: Other), Tenant, Organisation), Is.False);
-        Assert.That(ElasticOrganisationOwners.Owns(Account(closed: DateTime.UtcNow), Tenant, Organisation), Is.False, "a closed organisation is nobody's to watch");
-        Assert.That(ElasticOrganisationOwners.Owns(Account(kind: "individual"), Tenant, Organisation), Is.False);
-        Assert.That(ElasticOrganisationOwners.Owns(Account(id: Other), Tenant, Organisation), Is.False, "the document read must be the organisation's own");
-        Assert.That(ElasticOrganisationOwners.Owns(null, Tenant, Organisation), Is.False);
+        PlatformDoc Member(string docType = DocTypes.Member, string person = Tenant, string workspace = Workspace) =>
+            new() { Id = $"member:{person}", DocType = docType, MemberId = person, WorkspaceId = workspace };
+        Assert.That(ElasticWorkspaceMembers.Holds(Member(), Tenant, Workspace), Is.True);
+        Assert.That(ElasticWorkspaceMembers.Holds(Member(person: Other), Tenant, Workspace), Is.False);
+        Assert.That(ElasticWorkspaceMembers.Holds(Member(workspace: Other), Tenant, Workspace), Is.False, "the document read must be that workspace's");
+        Assert.That(ElasticWorkspaceMembers.Holds(Member(docType: DocTypes.Membership), Tenant, Workspace), Is.False);
+        Assert.That(ElasticWorkspaceMembers.Holds(null, Tenant, Workspace), Is.False, "a removal deletes it: nobody is in");
+    }
+
+    [Test]
+    public async Task A_removed_members_open_connections_leave_the_workspaces_group_and_only_theirs()
+    {
+        var connections = new HubConnections();
+        var groups = new RecordingGroups();
+        var mine = new WindletHub(NullLogger<WindletHub>.Instance, new Members(), connections) { Context = new Connection(Session(Tenant), "mine"), Groups = groups };
+        var theirs = new WindletHub(NullLogger<WindletHub>.Instance, new Members(), connections) { Context = new Connection(Session(Other), "theirs"), Groups = groups };
+        await mine.OnConnectedAsync();
+        await theirs.OnConnectedAsync();
+        var publisher = new SignalRPublishService(new HubContext(new RecordingClients()) { Groups = groups }, connections, NullLogger<SignalRPublishService>.Instance);
+
+        publisher.RemoveFromGroup(Tenant, Workspace, liveProcessingStarted: false);
+        Assert.That(groups.Removed, Is.Empty, "nothing while catching up");
+
+        publisher.RemoveFromGroup(Tenant.ToUpperInvariant(), Workspace.ToUpperInvariant(), liveProcessingStarted: true);
+        Assert.That(groups.Removed, Is.EqualTo(new[] { ("mine", Workspace) }));
+
+        await mine.OnDisconnectedAsync(null);
+        groups.Removed.Clear();
+        publisher.RemoveFromGroup(Tenant, Workspace, liveProcessingStarted: true);
+        Assert.That(groups.Removed, Is.Empty, "a closed connection is forgotten");
     }
 
     /// <summary>The site's pages, as Program splits them into the CORS policy: windlet.io in the shipped settings, the dev server on the testbed.</summary>
@@ -144,7 +166,7 @@ public class HubTests
     public async Task A_change_is_pushed_to_the_accounts_group_by_its_type_once_live_and_never_while_catching_up()
     {
         var clients = new RecordingClients();
-        var publisher = new SignalRPublishService(new HubContext(clients), NullLogger<SignalRPublishService>.Instance);
+        var publisher = new SignalRPublishService(new HubContext(clients), new HubConnections(), NullLogger<SignalRPublishService>.Instance);
 
         publisher.PublishToTenant(Tenant, new AccountChanged { TenantId = Tenant, Event = "ApiKeyGeneratedV1" }, liveProcessingStarted: false);
         publisher.PublishToTenant(Tenant.ToUpperInvariant(), new AccountChanged { TenantId = Tenant, Event = "ApiKeyGeneratedV1" }, liveProcessingStarted: true);
@@ -158,7 +180,7 @@ public class HubTests
     {
         var log = new Fakes.RecordingLogger();
         var clients = new RecordingClients { Fails = true };
-        var publisher = new SignalRPublishService(new HubContext(clients), new Logger(log));
+        var publisher = new SignalRPublishService(new HubContext(clients), new HubConnections(), new Logger(log));
 
         publisher.PublishToTenant(Tenant, new AccountChanged { TenantId = Tenant }, liveProcessingStarted: true);
         for (var i = 0; i < 50 && log.Errors.Count == 0; i++) await Task.Delay(20);
@@ -177,15 +199,16 @@ public class HubTests
             inner.Log(logLevel, eventId, state, exception, formatter);
     }
 
-    /// <summary>Who owns which organisation, as its Account document would say.</summary>
-    private sealed class Owners : HashSet<(string Person, string Organisation)>, IOrganisationOwners
+    /// <summary>Who is in which workspace, as its Member documents would say.</summary>
+    private sealed class Members : HashSet<(string Person, string Workspace)>, IWorkspaceMembers
     {
-        public Task<bool> OwnsAsync(string personId, string organisationId) => Task.FromResult(Contains((personId, organisationId)));
+        public Task<bool> IsMemberAsync(string personId, string workspaceId) => Task.FromResult(Contains((personId, workspaceId)));
     }
 
     private sealed class RecordingGroups : IGroupManager
     {
         public List<string> Added { get; } = [];
+        public List<(string Connection, string Group)> Removed { get; } = [];
 
         public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
         {
@@ -193,7 +216,11 @@ public class HubTests
             return Task.CompletedTask;
         }
 
-        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+        {
+            Removed.Add((connectionId, groupName));
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class Connection(ClaimsPrincipal user, string id = "connection-1") : HubCallerContext
@@ -210,7 +237,7 @@ public class HubTests
     private sealed class HubContext(IHubClients clients) : IHubContext<WindletHub>
     {
         public IHubClients Clients { get; } = clients;
-        public IGroupManager Groups { get; } = new RecordingGroups();
+        public IGroupManager Groups { get; init; } = new RecordingGroups();
     }
 
     private sealed class RecordingClients : IHubClients

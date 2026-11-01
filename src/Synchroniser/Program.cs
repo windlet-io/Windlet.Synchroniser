@@ -29,7 +29,8 @@ public class Program
         builder.Services.AddSingleton<ICertManager, CertManager>();
         builder.Services.AddHankoSession(settings);
         builder.Services.AddSignalR();
-        builder.Services.AddSingleton<IOrganisationOwners, ElasticOrganisationOwners>();
+        builder.Services.AddSingleton<IWorkspaceMembers, ElasticWorkspaceMembers>();
+        builder.Services.AddSingleton<HubConnections>();
         builder.Services.AddSingleton<IPublishService, SignalRPublishService>();
         builder.Services.AddSingleton<RabbitChangeStream>();
         builder.Services.AddSingleton<IChangeStream>(p => p.GetRequiredService<RabbitChangeStream>());

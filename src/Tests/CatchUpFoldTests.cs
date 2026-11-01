@@ -310,7 +310,7 @@ public class CatchUpFoldTests(Store store)
         p.Send(new RegistrationClaimedV1 { TenantId = Tenant, KeyLabel = "Claude Desktop", ClaimedAt = T0.AddMinutes(3) }, Registration, Tenant, T0.AddMinutes(3));
         p.Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "Claude Desktop" }, Tenant, Tenant, T0.AddMinutes(3));
         p.Send(new FeedbackSubmittedV1 { FeedbackId = "f-1", Message = "hello", Email = "person@company.com" }, Tenant, Tenant, T0.AddMinutes(4));
-        p.Send(new OrganisationOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0.AddMinutes(5), LegalName = "Acme Ltd", AddressLines = ["1 High St"], Country = "GB", BillingEmail = "b@acme.com" }, Other, Other, T0.AddMinutes(5));
+        p.Send(new WorkspaceOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0.AddMinutes(5) }, Other, Other, T0.AddMinutes(5));
         if (closeTheAccount)
             p.Send(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, Tenant, T0.AddDays(1));
     }

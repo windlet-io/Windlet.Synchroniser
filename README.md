@@ -38,7 +38,8 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 `JoinTenantGroup(accountId)` and listens for the messages by name; `LeaveTenantGroup(accountId)` leaves.
 
 - A connection joins only the group of an account its person may see: their own (the session's subject is the account id),
-  or an organisation whose `Account` document names them its owner and is not closed. Any other id joins nothing.
+  or a workspace whose `Member` document names them. A removal, a departure or a close takes their open connections out
+  of its group at once. Any other id joins nothing.
 - A message is told only once its document has landed, and only live: the hub nudges the pages open now, and a page that
   opens later reads the index, so a catch-up after a restart tells the hub nothing. Where the
   page reads by a search (the support thread), the partition is refreshed first, so the re-read sees it.
@@ -48,7 +49,8 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 
 | Message | Told to | When |
 |---|---|---|
-| `AccountChanged` | the account; for a new organisation also its owner (with the organisation's id) | onboarded, billing identity set, key issued, key revoked, closed |
+| `AccountChanged` | the account | onboarded, billing identity set, key issued, key revoked, handed over, closed |
+| `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable | a workspace opened, an invitation made, answered or withdrawn, a member joined, removed or gone, a hand-over, a close |
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
@@ -83,7 +85,10 @@ cross-account read (a node's workloads, below) is a term query on the same index
 
 | DocType | Partition, id | Fed by (Windlet.Accounting's streams) | What it answers |
 |---|---|---|---|
-| `Account` | the account, its id | `IndividualOnboardedV1` (kind individual, email), `OrganisationOnboardedV1` (kind organisation, name, owner, billing identity), `BillingIdentitySetV1` (the whole identity, replaced), `ApiKeyGeneratedV1` (`keyHash`, `keyLabel`, `keyCreatedAt` = `$applies`; a key claimed through a registration is recorded on the account's stream like one minted on the page), `ApiKeyRevokedV1` (the key cleared, the account open), `AccountClosedV1` (`closedAt`, the key cleared) | get-account; the API's key gate and the tenants root (by `keyHash`) |
+| `Account` | the account, its id | `IndividualOnboardedV1` (kind individual, email), `WorkspaceOnboardedV1` (kind workspace, name, owner), `WorkspaceHandedOverV1` (the new owner), `BillingIdentitySetV1` (the whole identity, replaced), `ApiKeyGeneratedV1` (`keyHash`, `keyLabel`, `keyCreatedAt` = `$applies`; a key claimed through a registration is recorded on the account's stream like one minted on the page), `ApiKeyRevokedV1` (the key cleared, the account open), `AccountClosedV1` (`closedAt`, the key cleared) | get-account; the API's key gate and the tenants root (by `keyHash`) |
+| `Member` | the workspace, `member:` and the person's id | Collaborating's `WorkspaceCreatedV1` (the owner, role owner), `MemberJoinedV1` (their role), `WorkspaceHandedOverV1` (the roles swapped), gone on `MemberRemovedV1`, `MemberLeftV1`, `WorkspaceClosedV1`; held until live, as the gate's documents are | the gates and the hub, by id on every request |
+| `Membership` | the person, `membership:` and the workspace's id | the same facts, the person's copy with the workspace's name and their role; a lane's person in a real workspace has none once caught up (TestAccounts); held until live | list-workspaces |
+| `Invitation` | `platform-001`, the invitation's id | `MemberInvitedV1` (pending, `email`, `name`, `role`, `invitedBy`, `invitedByEmail`, `expiresAt`, the sender), then `MemberJoinedV1` (accepted), `InvitationDeclinedV1` (declined), `InvitationCancelledV1` (cancelled), `WorkspaceClosedV1` (closed, those still pending); expired is derived from `expiresAt`; held until live | list-invitations by email, list-workspace-members |
 | `Registration` | `platform-001`, the registration id (the device code: never logged) | `RegistrationRequestedV1` (pending, `userCode`, `agentLabel`, `expiresAt`, `connection`, `credentialLifetime`), `RegistrationApprovedV1`, `RegistrationDeniedV1`, `RegistrationClaimedV1` (`status`, `tenantId` of the account that decided) | get-registration (by `userCode`), the device flow's polling and claim |
 | `AdminRegistration` | `platform-001`, the registration id | `AdminRegistrationRequestedV1`, `…ApprovedV1`, `…DeniedV1`, `…ClaimedV1` | the admin device flow and get-admin-registration |
 | `Administrator` | `platform-001`, the administrator's id | `AdminKeyIssuedV1` (born with the first key), `AdminKeyRevokedV1` | the admin lane's key gate |
@@ -135,7 +140,6 @@ the service stops, and its next start tells them again from there, in order.
 ## What the queries need that no event carries yet
 
 1. **The spending cap**: an event that sets the account's cap; until then `capAmount` is null and the API uses its default.
-2. **An organisation's people**: only its owner (`ownerId`) is known; members come with spec#123's `Collaborating` events.
 
 A key's `last_used_at` is not an event and never will be (it would append on every call); the API leaves it out.
 

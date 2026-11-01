@@ -5,7 +5,7 @@ namespace Windlet.Synchroniser.Platform.Model;
 /// <summary>The DocType discriminator: every entity of Windlet lives in the SAME index; readers tell them apart by it.</summary>
 public static class DocTypes
 {
-    /// <summary>An account (a person's or an organisation's): id = the account id, in its own partition. Its billing identity, its one agent key, whether it is closed.</summary>
+    /// <summary>An account (a person's or a workspace's): id = the account id, in its own partition. Its billing identity, its one agent key, whether it is closed.</summary>
     public const string Account = "Account";
     /// <summary>An agent's registration (RFC 8628): id = the registration id (the device code), in the PLATFORM's partition, because it belongs to nobody until a person approves it.</summary>
     public const string Registration = "Registration";
@@ -43,6 +43,12 @@ public static class DocTypes
     /// ManagingAccount stream. A setting never set has no document.
     /// </summary>
     public const string TenantSetting = "TenantSetting";
+    /// <summary>One person in a workspace, what the gates read by id: id = <c>member:</c> and the person's id, in the WORKSPACE's partition.</summary>
+    public const string Member = "Member";
+    /// <summary>The same person's list of workspaces: id = <c>membership:</c> and the workspace's id, in the PERSON's partition.</summary>
+    public const string Membership = "Membership";
+    /// <summary>One invitation by email: id = the invitation's id, in the PLATFORM's partition, because its person may have no account yet.</summary>
+    public const string Invitation = "Invitation";
 }
 
 /// <summary>
@@ -70,17 +76,19 @@ public class PlatformDoc : IPartitionedDocument
     public string? Status { get; set; }
     public DateTime? CreatedAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
-    /// <summary>Account: the email the person's sign-in verified (an organisation has none). Registration: the email the agent gave. Administrator: theirs. Feedback, SupportReply: the account's, carried by the event.</summary>
+    /// <summary>Member, Membership and Invitation: when the last fact changed it.</summary>
+    public DateTime? UpdatedAt { get; set; }
+    /// <summary>Account: the email the person's sign-in verified (a workspace has none). Registration: the email the agent gave. Administrator: theirs. Feedback, SupportReply: the account's, carried by the event. Member: theirs. Invitation: the one invited, lower case.</summary>
     public string? Email { get; set; }
 
     // ── Account (DocType Account, id = the account id) ──
-    /// <summary>individual | organisation.</summary>
+    /// <summary>individual | workspace.</summary>
     public string? Kind { get; set; }
-    /// <summary>Organisation: its name. Node: the name its operator registered it by, unique in the account.</summary>
+    /// <summary>Workspace, and its Member, Membership and Invitation: its name. Node: the name its operator registered it by, unique in the account.</summary>
     public string? Name { get; set; }
-    /// <summary>Organisation: the person who created it, its owner (their own account id).</summary>
+    /// <summary>Workspace: its owner, the person who created it or the member they handed it to (their own account id).</summary>
     public string? OwnerId { get; set; }
-    /// <summary>The legal entity the account's invoices name, as it stands now (an organisation from its creation; a person once they set one).</summary>
+    /// <summary>The legal entity the account's invoices name, as it stands now, once it is set.</summary>
     public string? LegalName { get; set; }
     public string? RegistrationNumber { get; set; }
     /// <summary>The address lines, in order: a JSON array of strings (flat).</summary>
@@ -98,6 +106,17 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>The spending cap get-usage reports (amount and currency). No event sets it yet: null = the platform's default.</summary>
     public double? CapAmount { get; set; }
     public string? CapCurrency { get; set; }
+
+    // ── A workspace's people: Member (its partition), Membership (the person's), Invitation (the platform's) ──
+    /// <summary>The workspace it is about (also the TenantId of a Member or an Invitation).</summary>
+    public string? WorkspaceId { get; set; }
+    /// <summary>Member and Membership: the person (their own account id).</summary>
+    public string? MemberId { get; set; }
+    /// <summary>Member and Membership: owner | member. Invitation: the role they would join with.</summary>
+    public string? Role { get; set; }
+    /// <summary>Invitation: the member who invited (their own account id), and their email as their account gave it.</summary>
+    public string? InvitedBy { get; set; }
+    public string? InvitedByEmail { get; set; }
 
     // ── Registration / AdminRegistration (platform partition, id = the registration id) ──
     /// <summary>The eight symbols the person types, normalised (upper case, no separator). Never a hash, never a key.</summary>

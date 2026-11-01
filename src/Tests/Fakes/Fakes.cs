@@ -45,6 +45,16 @@ public class InMemoryStore<T> : IMultiTenantIndexer<T>, IMultiTenantDataReader<T
 public class FakePlatformStore : InMemoryStore<PlatformDoc>, IPlatformDataReader
 {
     public IEnumerable<PlatformDoc> OfType(string docType) => Docs.Values.Where(d => d.DocType == docType);
+    public int EmailSearches { get; private set; }
+    public IReadOnlyList<PlatformDoc> MembersOf(string workspaceId) =>
+        Docs.Where(kv => kv.Key.StartsWith(workspaceId.ToLowerInvariant() + "|") && kv.Value.DocType == DocTypes.Member).Select(kv => kv.Value).ToList();
+    public IReadOnlyList<PlatformDoc> PendingInvitationsOf(string workspaceId) =>
+        OfType(DocTypes.Invitation).Where(d => d.WorkspaceId == workspaceId && d.Status == "pending").ToList();
+    public IReadOnlyList<string> FindAccountsByEmail(string email)
+    {
+        EmailSearches++;
+        return OfType(DocTypes.Account).Where(d => d.ClosedAt is null && string.Equals(d.Email, email, StringComparison.OrdinalIgnoreCase) && d.TenantId is not null).Select(d => d.TenantId!).Distinct().ToList();
+    }
 }
 
 /// <summary>What the projection told which account's group, and whether it was live (the real publisher drops what is not).</summary>
@@ -52,6 +62,8 @@ public class FakePublisher : IPublishService
 {
     public List<(string TenantId, object Message, bool Live)> Told { get; } = [];
     public void PublishToTenant(string tenantId, object msg, bool liveProcessingStarted) => Told.Add((tenantId, msg, liveProcessingStarted));
+    public List<(string Person, string Group)> RemovedFromGroups { get; } = [];
+    public void RemoveFromGroup(string personId, string group, bool liveProcessingStarted) => RemovedFromGroups.Add((personId, group));
 }
 
 /// <summary>Builds the (data, metadata) pair a projection receives, the way Evento writes them: PascalCase data, `$correlationId` / `$applies` / `tenant-id` metadata.</summary>

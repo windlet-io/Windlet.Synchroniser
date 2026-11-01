@@ -4,8 +4,27 @@ using Windlet.Synchroniser.Hubs;
 namespace Windlet.Synchroniser.Services;
 
 /// <summary>Pushes a projection's message to the account's SignalR group; the method name is the message type. Nothing is pushed while catching up.</summary>
-public class SignalRPublishService(IHubContext<WindletHub> hubContext, ILogger<SignalRPublishService> logger) : Core.IPublishService
+public class SignalRPublishService(IHubContext<WindletHub> hubContext, HubConnections connections, ILogger<SignalRPublishService> logger) : Core.IPublishService
 {
+    public void RemoveFromGroup(string personId, string group, bool liveProcessingStarted)
+    {
+        if (!liveProcessingStarted || string.IsNullOrWhiteSpace(personId) || string.IsNullOrWhiteSpace(group)) return;
+        var name = group.Trim().ToLowerInvariant();
+        foreach (var connection in connections.Of(personId))
+        {
+            Task leaving;
+            try
+            {
+                leaving = hubContext.Groups.RemoveFromGroupAsync(connection, name);
+            }
+            catch (Exception ex)
+            {
+                leaving = Task.FromException(ex);
+            }
+            _ = leaving.ContinueWith(left => logger.LogError(left.Exception!.GetBaseException(), "Failed to take a connection out of a group"), CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        }
+    }
+
     public void PublishToTenant(string tenantId, object msg, bool liveProcessingStarted)
     {
         if (!liveProcessingStarted || string.IsNullOrWhiteSpace(tenantId)) return;

@@ -73,7 +73,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     {
         // ── ManagingAccount (Windlet.Accounting): the account, of either kind, and what it holds ──
         { nameof(IndividualOnboardedV1), HandleIndividualOnboardedV1 },
-        { nameof(OrganisationOnboardedV1), HandleOrganisationOnboardedV1 },
+        { nameof(WorkspaceOnboardedV1), HandleWorkspaceOnboardedV1 },
         { nameof(BillingIdentitySetV1), (d, m) => FoldAccount<BillingIdentitySetV1>(d, m, (doc, e, _) =>
             {
                 SetBilling(doc, e.LegalName, e.RegistrationNumber, e.AddressLines, e.Country, e.BillingEmail);
@@ -123,6 +123,16 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                     doc.Message = e.Message; doc.Email = Text(e.Email); doc.SupportAuthorEmail = Text(e.AuthorEmail); doc.SupportAuthorId = Text(e.AuthorId);
                 });
             } },
+        // ── Collaborating: a workspace's people, SynchroniserService.Workspaces.cs ──
+        { nameof(WorkspaceCreatedV1), HandleWorkspaceCreatedV1 },
+        { nameof(MemberInvitedV1), HandleMemberInvitedV1 },
+        { nameof(MemberJoinedV1), HandleMemberJoinedV1 },
+        { nameof(InvitationDeclinedV1), HandleInvitationDeclinedV1 },
+        { nameof(InvitationCancelledV1), HandleInvitationCancelledV1 },
+        { nameof(MemberRemovedV1), HandleMemberRemovedV1 },
+        { nameof(MemberLeftV1), HandleMemberLeftV1 },
+        { nameof(WorkspaceClosedV1), HandleWorkspaceClosedV1 },
+        { nameof(WorkspaceHandedOverV1), HandleWorkspaceHandedOverV1 },
         // ── Registering: an agent's registration, in the platform's partition until a person decides ──
         { nameof(RegistrationRequestedV1), HandleRegistrationRequestedV1 },
         { nameof(RegistrationApprovedV1), (d, m) => FoldRegistration<RegistrationApprovedV1>(d, m, DocTypes.Registration, (doc, e) => { doc.Status = "approved"; doc.TenantId = Account(e.TenantId); doc.ApprovedAt = e.ApprovedAt; }, e => e.ApprovedAt) },
@@ -180,26 +190,6 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             Kind = "individual", Email = Text(e.Email), CreatedAt = at, KeyLabel = string.Empty
         }, account);
         TellAccount(account, nameof(IndividualOnboardedV1), at);
-    }
-
-    /// <summary>An organisation is an account of its own (its partition is its id, the tenant-id its mapper stamps), with its owner and its billing identity from the start.</summary>
-    private void HandleOrganisationOnboardedV1(JsonElement data, JsonElement metadata)
-    {
-        var ctx = EventContext.From(metadata);
-        var e = data.ToEvent<OrganisationOnboardedV1>();
-        var account = AccountOf(ctx);
-        var at = At(e.CreatedAt, ctx);
-        var doc = new PlatformDoc
-        {
-            Id = account, DocType = DocTypes.Account, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at,
-            Kind = "organisation", Name = e.Name, OwnerId = Account(e.OwnerId), CreatedAt = at, BillingSetAt = at, KeyLabel = string.Empty
-        };
-        SetBilling(doc, e.LegalName, e.RegistrationNumber, e.AddressLines, e.Country, e.BillingEmail);
-        Indexer.Index(doc, account);
-        TellAccount(account, nameof(OrganisationOnboardedV1), at);
-        // The owner's own pages hear it too: the organisation they created is there to open.
-        if (doc.OwnerId is { Length: > 0 } owner && owner != account)
-            _publisherService.PublishToTenant(owner, new AccountChanged { TenantId = account, Event = nameof(OrganisationOnboardedV1), Applies = at }, LiveProcessingStarted);
     }
 
     private static void SetBilling(PlatformDoc doc, string legalName, string? registrationNumber, List<string>? addressLines, string country, string billingEmail)

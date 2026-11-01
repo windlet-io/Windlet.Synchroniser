@@ -14,7 +14,7 @@ namespace Windlet.Synchroniser.Tests;
 public class PlatformTests
 {
     private const string Tenant = "be9e0176-d898-40a0-b558-eaa6f748b6aa";
-    private const string Organisation = "0b7f3c1e-5d2a-4e8f-9a6b-1c2d3e4f5a6b";
+    private const string Workspace = "0b7f3c1e-5d2a-4e8f-9a6b-1c2d3e4f5a6b";
     private static readonly DateTime T0 = new(2026, 10, 23, 9, 0, 0, DateTimeKind.Utc);
 
     private FakePlatformStore _store = null!;
@@ -116,21 +116,15 @@ public class PlatformTests
     }
 
     [Test]
-    public void An_organisation_is_an_account_of_its_own_with_its_owner_and_the_legal_entity_its_invoices_name()
+    public void A_workspace_is_an_account_of_its_own_with_its_name_and_its_owner_and_its_owners_account_is_untouched()
     {
         Onboard();
-        // create-organisation's mapper keys the stream on the organisation's id and stamps it as the tenant-id.
-        Send(new OrganisationOnboardedV1
-        {
-            Name = "Acme GPU", OwnerId = Tenant.ToUpperInvariant(), CreatedAt = T0.AddMinutes(1), LegalName = "Acme Ltd", RegistrationNumber = "GB123",
-            AddressLines = ["1 High St", "London"], Country = "GB", BillingEmail = "billing@acme.com"
-        }, Organisation, Organisation, T0.AddMinutes(1));
+        // create-workspace's mapper keys the stream on the workspace's id and stamps it as the tenant-id.
+        Send(new WorkspaceOnboardedV1 { Name = "Acme GPU", OwnerId = Tenant.ToUpperInvariant(), CreatedAt = T0.AddMinutes(1) }, Workspace, Workspace, T0.AddMinutes(1));
 
-        var org = Doc(Organisation, Organisation);
-        Assert.That((org.DocType, org.Kind, org.TenantId, org.Name, org.OwnerId, org.Email, org.CreatedAt, org.BillingSetAt),
-            Is.EqualTo((DocTypes.Account, (string?)"organisation", (string?)Organisation, (string?)"Acme GPU", (string?)Tenant, (string?)null, (DateTime?)T0.AddMinutes(1), (DateTime?)T0.AddMinutes(1))));
-        Assert.That((org.LegalName, org.RegistrationNumber, Flat.Parse<List<string>>(org.AddressLinesJson), org.Country, org.BillingEmail),
-            Is.EqualTo(((string?)"Acme Ltd", (string?)"GB123", new List<string> { "1 High St", "London" }, (string?)"GB", (string?)"billing@acme.com")));
+        var workspace = Doc(Workspace, Workspace);
+        Assert.That((workspace.DocType, workspace.Kind, workspace.TenantId, workspace.Name, workspace.OwnerId, workspace.Email, workspace.CreatedAt, workspace.BillingSetAt),
+            Is.EqualTo((DocTypes.Account, (string?)"workspace", (string?)Workspace, (string?)"Acme GPU", (string?)Tenant, (string?)null, (DateTime?)T0.AddMinutes(1), (DateTime?)null)));
         Assert.That(Doc(Tenant).Kind, Is.EqualTo("individual"), "the owner's own account is untouched");
     }
 
@@ -299,10 +293,11 @@ public class PlatformTests
     }
 
     [Test]
-    public void An_organisation_tells_its_own_group_and_its_owners()
+    public void A_workspace_tells_its_own_group_and_its_owners()
     {
-        Send(new OrganisationOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0, LegalName = "Acme Ltd", Country = "GB", BillingEmail = "b@acme.com" }, Organisation, Organisation);
-        Assert.That(Told<AccountChanged>().Select(t => (t.TenantId, t.Message.TenantId)), Is.EquivalentTo(new[] { (Organisation, Organisation), (Tenant, Organisation) }));
+        Send(new WorkspaceOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0 }, Workspace, Workspace);
+        Assert.That(Told<AccountChanged>().Select(t => t.TenantId), Is.EqualTo(new[] { Workspace }));
+        Assert.That(Told<WorkspaceChanged>().Select(t => (t.TenantId, t.Message.TenantId, t.Message.WorkspaceId)), Is.EquivalentTo(new[] { (Workspace, Workspace, Workspace), (Tenant, Tenant, Workspace) }));
     }
 
     [Test]
@@ -346,7 +341,7 @@ public class PlatformTests
     {
         var properties = typeof(ChangeMessage).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(ChangeMessage)))
             .SelectMany(t => t.GetProperties().Select(p => p.Name)).Distinct().OrderBy(n => n);
-        Assert.That(properties, Is.EqualTo(new[] { "Applies", "Author", "Event", "MessageId", "Node", "OrderId", "Phase", "State", "Status", "TenantId" }));
+        Assert.That(properties, Is.EqualTo(new[] { "Applies", "Author", "Event", "MessageId", "Node", "OrderId", "Phase", "State", "Status", "TenantId", "WorkspaceId" }));
     }
 
     // ── the streams read ──

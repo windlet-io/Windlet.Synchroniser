@@ -13,17 +13,12 @@ public class IndividualOnboardedV1
     public DateTime OnboardedAt { get; set; }
 }
 
-/// <summary>An organisation's account opened, keyed by the id the platform minted, with its owner and the legal entity its invoices name.</summary>
-public class OrganisationOnboardedV1
+/// <summary>A workspace's account opened, keyed by the id the platform minted, with its name and its owner.</summary>
+public class WorkspaceOnboardedV1
 {
     public string Name { get; set; } = string.Empty;
     public string OwnerId { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
-    public string LegalName { get; set; } = string.Empty;
-    public string? RegistrationNumber { get; set; }
-    public List<string> AddressLines { get; set; } = [];
-    public string Country { get; set; } = string.Empty;
-    public string BillingEmail { get; set; } = string.Empty;
 }
 
 /// <summary>The legal entity the account's invoices name, set or changed, whole.</summary>
@@ -55,6 +50,85 @@ public class AccountClosedV1
 {
     public string? Reason { get; set; }
     public DateTime ClosedAt { get; set; }
+}
+
+// ── Collaborating (stream <category>-Collaborating-{workspace id}): a workspace's people; every event's tenant-id is the workspace ──
+
+/// <summary>A workspace's people begin: its owner is the person who created it.</summary>
+public class WorkspaceCreatedV1
+{
+    public string Name { get; set; } = string.Empty;
+    public string OwnerId { get; set; } = string.Empty;
+    public string? OwnerEmail { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>A member invited a person by email; the invitation waits until ExpiresAt, in the role they would join with.</summary>
+public class MemberInvitedV1
+{
+    public string InvitationId { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string WorkspaceName { get; set; } = string.Empty;
+    public string InvitedBy { get; set; } = string.Empty;
+    public string? InvitedByEmail { get; set; }
+    public string? Role { get; set; }
+    public DateTime InvitedAt { get; set; }
+    public DateTime ExpiresAt { get; set; }
+}
+
+/// <summary>The invited person accepted and is a member.</summary>
+public class MemberJoinedV1
+{
+    public string InvitationId { get; set; } = string.Empty;
+    public string MemberId { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string? Role { get; set; }
+    public DateTime JoinedAt { get; set; }
+}
+
+/// <summary>The invited person said no.</summary>
+public class InvitationDeclinedV1
+{
+    public string InvitationId { get; set; } = string.Empty;
+    public DateTime DeclinedAt { get; set; }
+}
+
+/// <summary>A member withdrew an invitation that was still waiting.</summary>
+public class InvitationCancelledV1
+{
+    public string InvitationId { get; set; } = string.Empty;
+    public string CancelledBy { get; set; } = string.Empty;
+    public DateTime CancelledAt { get; set; }
+}
+
+/// <summary>The owner took a member out.</summary>
+public class MemberRemovedV1
+{
+    public string MemberId { get; set; } = string.Empty;
+    public string RemovedBy { get; set; } = string.Empty;
+    public DateTime RemovedAt { get; set; }
+}
+
+/// <summary>A member left on their own word.</summary>
+public class MemberLeftV1
+{
+    public string MemberId { get; set; } = string.Empty;
+    public DateTime LeftAt { get; set; }
+}
+
+/// <summary>The workspace closed for good; nobody works in it any more.</summary>
+public class WorkspaceClosedV1
+{
+    public string ClosedBy { get; set; } = string.Empty;
+    public DateTime ClosedAt { get; set; }
+}
+
+/// <summary>The owner handed the workspace to a member.</summary>
+public class WorkspaceHandedOverV1
+{
+    public string FromOwnerId { get; set; } = string.Empty;
+    public string ToOwnerId { get; set; } = string.Empty;
+    public DateTime HandedOverAt { get; set; }
 }
 
 /// <summary>The person wrote to support: one message on the account's thread.</summary>

@@ -1,0 +1,234 @@
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Windlet.Synchroniser.Contracts.Events.Accounting;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform.Model;
+
+namespace Windlet.Synchroniser.Platform;
+
+/// <summary>
+/// Workspaces (behavioralstate/spec#200, Sudio's pattern). A workspace is an account of its own: its Account document has Kind
+/// "workspace", in its own partition, folded by every per-account fact like a person's. Its people are three documents: a Member
+/// in the WORKSPACE's partition (what the gates read by id: member:{personId}), a Membership in the PERSON's partition (their list
+/// of workspaces: membership:{workspaceId}), and an Invitation in the PLATFORM's partition (found by the invited email, before that
+/// person may even have an account). Every Collaborating event carries the workspace as its tenant-id.
+/// WHAT IS TOLD IS READABLE: before a WorkspaceChanged goes out, the index is made searchable (the projector's writes do not wait
+/// for Elasticsearch's refresh), so a page or an agent that re-reads on the message reads the change, once, with no polling. These
+/// facts are rare, so the refresh costs nothing the projection would notice. The person an invitation is for hears it on their own
+/// group, found by the invited email among the accounts; the email itself never travels.
+/// </summary>
+public partial class SynchroniserService
+{
+    private const string WorkspaceKind = "workspace";
+    private const string OwnerRole = "owner";
+    private const string MemberRole = "member";
+
+    private static string MemberDocId(string personId) => $"member:{personId}";
+    private static string MembershipDocId(string workspaceId) => $"membership:{workspaceId}";
+
+    private bool Tenant(JsonElement metadata, out EventContext ctx, out string tenant)
+    {
+        ctx = EventContext.From(metadata);
+        tenant = ctx.TenantId ?? string.Empty;
+        if (tenant.Length > 0) return true;
+        Logger.LogError("Event on stream {Id} carries no tenant-id: not projected", ctx.CorrelationId);
+        return false;
+    }
+
+    /// <summary>A workspace is an account of its own (its partition is its id, the tenant-id its mapper stamps), with its name and its owner. It opens after its people, so only now is it told.</summary>
+    private void HandleWorkspaceOnboardedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<WorkspaceOnboardedV1>();
+        var workspace = AccountOf(ctx);
+        var at = At(e.CreatedAt, ctx);
+        var doc = new PlatformDoc
+        {
+            Id = workspace, DocType = DocTypes.Account, CorrelationId = ctx.CorrelationId, TenantId = workspace, Applies = at,
+            Kind = WorkspaceKind, Name = e.Name, OwnerId = Account(e.OwnerId), CreatedAt = at, KeyLabel = string.Empty
+        };
+        Indexer.Index(doc, workspace);
+        TellAccount(workspace, nameof(WorkspaceOnboardedV1), at);
+        TellWorkspace(workspace, nameof(WorkspaceOnboardedV1), at, [doc.OwnerId]);
+    }
+
+    private void HandleWorkspaceCreatedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<WorkspaceCreatedV1>();
+        IndexMember(workspace, Account(e.OwnerId), e.OwnerEmail, OwnerRole, e.Name, At(e.CreatedAt, ctx));
+    }
+
+    private void HandleMemberInvitedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<MemberInvitedV1>();
+        var at = At(e.InvitedAt, ctx);
+        Indexer.Index(new PlatformDoc
+        {
+            Id = e.InvitationId, DocType = DocTypes.Invitation, CorrelationId = ctx.CorrelationId, TenantId = workspace, WorkspaceId = workspace, Applies = at,
+            Name = e.WorkspaceName, Email = e.Email, Role = RoleOf(e.Role), InvitedBy = Account(e.InvitedBy), InvitedByEmail = Text(e.InvitedByEmail),
+            Status = "pending", CreatedAt = at, UpdatedAt = at, ExpiresAt = e.ExpiresAt, SenderId = ctx.SenderId, SenderKind = ctx.SenderKind
+        }, PlatformTenantId);
+        TellWorkspace(workspace, nameof(MemberInvitedV1), at, invited: [e.Email]);
+    }
+
+    private void HandleMemberJoinedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<MemberJoinedV1>();
+        var at = At(e.JoinedAt, ctx);
+        var member = Account(e.MemberId);
+        var name = AnswerInvitation(e.InvitationId, "accepted", at)?.Name
+                   ?? (Load(workspace, workspace, DocTypes.Account, nameof(MemberJoinedV1), out var account) ? account.Name : null);
+        IndexMember(workspace, member, e.Email, RoleOf(e.Role), name, at);
+        TellWorkspace(workspace, nameof(MemberJoinedV1), at, [member]);
+    }
+
+    private void HandleInvitationDeclinedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<InvitationDeclinedV1>();
+        var at = At(e.DeclinedAt, ctx);
+        var invitation = AnswerInvitation(e.InvitationId, "declined", at);
+        TellWorkspace(workspace, nameof(InvitationDeclinedV1), at, invited: [invitation?.Email]);
+    }
+
+    private void HandleInvitationCancelledV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<InvitationCancelledV1>();
+        var at = At(e.CancelledAt, ctx);
+        var invitation = AnswerInvitation(e.InvitationId, "cancelled", at);
+        TellWorkspace(workspace, nameof(InvitationCancelledV1), at, invited: [invitation?.Email]);
+    }
+
+    private void HandleMemberRemovedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<MemberRemovedV1>();
+        var member = Account(e.MemberId);
+        DropMember(workspace, member);
+        TellWorkspace(workspace, nameof(MemberRemovedV1), At(e.RemovedAt, ctx), [member]);
+    }
+
+    private void HandleMemberLeftV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<MemberLeftV1>();
+        var member = Account(e.MemberId);
+        DropMember(workspace, member);
+        TellWorkspace(workspace, nameof(MemberLeftV1), At(e.LeftAt, ctx), [member]);
+    }
+
+    /// <summary>
+    /// Nobody works in a closed workspace: every Member and Membership goes, so every gate says no at once, and the invitations still
+    /// waiting read closed. ONE tell for the whole act, however many people and invitations. The workspace's ACCOUNT closes by its own
+    /// AccountClosedV1, raised in the same act.
+    /// </summary>
+    private void HandleWorkspaceClosedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<WorkspaceClosedV1>();
+        var at = At(e.ClosedAt, ctx);
+        var people = _dataReader.MembersOf(workspace).Select(m => Account(m.MemberId ?? string.Empty)).Where(p => p.Length > 0).ToList();
+        foreach (var person in people) DropMember(workspace, person);
+        var waiting = _dataReader.PendingInvitationsOf(workspace);
+        foreach (var invitation in waiting) AnswerInvitation(invitation.Id, "closed", at);
+        TellWorkspace(workspace, nameof(WorkspaceClosedV1), at, people, waiting.Select(i => i.Email));
+    }
+
+    /// <summary>
+    /// The owner handed the workspace to a member: the two roles swap in both people's documents (what the gates read, what their lists
+    /// show) and the workspace's account names its new owner. Nothing else of it changes.
+    /// </summary>
+    private void HandleWorkspaceHandedOverV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<WorkspaceHandedOverV1>();
+        var at = At(e.HandedOverAt, ctx);
+        var from = Account(e.FromOwnerId);
+        var to = Account(e.ToOwnerId);
+        SetRole(workspace, from, MemberRole, at);
+        SetRole(workspace, to, OwnerRole, at);
+        if (Load(workspace, workspace, DocTypes.Account, nameof(WorkspaceHandedOverV1), out var account))
+        {
+            account.OwnerId = to; account.Applies = at;
+            Indexer.Index(account, workspace);
+            TellAccount(workspace, nameof(WorkspaceHandedOverV1), at);
+        }
+        TellWorkspace(workspace, nameof(WorkspaceHandedOverV1), at, [from, to]);
+    }
+
+    private void SetRole(string workspace, string person, string role, DateTime at)
+    {
+        if (Load(MemberDocId(person), workspace, DocTypes.Member, nameof(WorkspaceHandedOverV1), out var member))
+        {
+            member.Role = role; member.UpdatedAt = at; member.Applies = at;
+            Indexer.Index(member, workspace);
+        }
+        // A lane's account in a real workspace has no list to change (TestAccounts).
+        if (TestAccounts.Skips(LiveProcessingStarted, at, person)) return;
+        if (Load(MembershipDocId(workspace), person, DocTypes.Membership, nameof(WorkspaceHandedOverV1), out var membership))
+        {
+            membership.Role = role; membership.UpdatedAt = at; membership.Applies = at;
+            Indexer.Index(membership, person);
+        }
+    }
+
+    private void IndexMember(string workspace, string person, string? email, string role, string? workspaceName, DateTime at)
+    {
+        if (person.Length == 0) { Logger.LogError("A member of workspace {Workspace} without a person: not projected", workspace); return; }
+        Indexer.Index(new PlatformDoc
+        {
+            Id = MemberDocId(person), DocType = DocTypes.Member, CorrelationId = workspace, TenantId = workspace, WorkspaceId = workspace, MemberId = person,
+            Email = Text(email), Role = role, Name = workspaceName, CreatedAt = at, UpdatedAt = at, Applies = at
+        }, workspace);
+        // A lane's account in a real workspace: the workspace keeps its member, the lane's own partition is not made again (TestAccounts).
+        if (TestAccounts.Skips(LiveProcessingStarted, at, person)) return;
+        Indexer.Index(new PlatformDoc
+        {
+            Id = MembershipDocId(workspace), DocType = DocTypes.Membership, CorrelationId = workspace, TenantId = person, WorkspaceId = workspace, MemberId = person,
+            Role = role, Name = workspaceName, CreatedAt = at, UpdatedAt = at, Applies = at
+        }, person);
+    }
+
+    /// <summary>The person is no longer in: both documents go, and their open connections leave the workspace's group at once.</summary>
+    private void DropMember(string workspace, string person)
+    {
+        if (person.Length == 0) return;
+        Indexer.Remove(MemberDocId(person), workspace);
+        Indexer.Remove(MembershipDocId(workspace), person);
+        _publisherService.RemoveFromGroup(person, workspace, LiveProcessingStarted);
+    }
+
+    /// <summary>Marks an invitation answered; returns it (null when it was never projected).</summary>
+    private PlatformDoc? AnswerInvitation(string invitationId, string status, DateTime at)
+    {
+        if (!Load(invitationId, PlatformTenantId, DocTypes.Invitation, $"Invitation {status}", out var doc)) return null;
+        doc.Status = status; doc.UpdatedAt = at; doc.Applies = at;
+        Indexer.Index(doc, PlatformTenantId);
+        return doc;
+    }
+
+    private static string RoleOf(string? role) => string.IsNullOrWhiteSpace(role) ? MemberRole : role.Trim();
+
+    /// <summary>
+    /// The workspace's group re-reads its people; the person it concerns re-reads their list of workspaces; the accounts an invitation
+    /// is for re-read theirs. Only once live (a catch-up tells nobody), and only after what they will read is searchable: the one
+    /// index, refreshed once.
+    /// </summary>
+    private void TellWorkspace(string workspace, string eventName, DateTime at, IEnumerable<string?>? people = null, IEnumerable<string?>? invited = null)
+    {
+        var groups = new List<string> { workspace };
+        groups.AddRange((people ?? []).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!));
+        if (LiveProcessingStarted)
+        {
+            foreach (var email in (invited ?? []).Where(e => !string.IsNullOrWhiteSpace(e)).Distinct(StringComparer.OrdinalIgnoreCase))
+                groups.AddRange(_dataReader.FindAccountsByEmail(email!));
+            Indexer.WaitForIndex(workspace);
+        }
+        foreach (var group in groups.Distinct())
+            _publisherService.PublishToTenant(group, new WorkspaceChanged { TenantId = group, WorkspaceId = workspace, Event = eventName, Applies = at }, LiveProcessingStarted);
+    }
+}

@@ -106,14 +106,6 @@ public static class MetadataExtensions
         return true;
     }
 
-    public static bool TryGetOrganisationId(this JsonElement metadata, [NotNullWhen(true)] out string? value)
-    {
-        value = null;
-        if (metadata.TryGetProperty("organisationId", out var id))
-        { value = id.ToString(); return true; }
-        return false;
-    }
-
     public static bool TryGetSenderId(this JsonElement metadata, [NotNullWhen(true)] out string? value)
     {
         value = null;

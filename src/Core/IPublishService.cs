@@ -4,6 +4,9 @@ namespace Windlet.Synchroniser.Core;
 public interface IPublishService
 {
     void PublishToTenant(string tenantId, object msg, bool liveProcessingStarted);
+
+    /// <summary>Takes a person's open connections out of a group: what ended their right to listen reaches the connections already open.</summary>
+    void RemoveFromGroup(string personId, string group, bool liveProcessingStarted);
 }
 
 // ── What the Windlet UI is told, on the account's SignalR group (/synchub), right after a projection landed ──
@@ -21,6 +24,15 @@ public abstract class ChangeMessage
 /// <summary>The account changed: onboarded, its billing identity set, a key issued, closed. The page re-reads get-account.</summary>
 public class AccountChanged : ChangeMessage
 {
+}
+
+/// <summary>
+/// A workspace's people moved: told to the workspace's group (its members page re-reads), to the person it concerns (their list of
+/// workspaces re-reads) and to the accounts an invitation is for. Never the invited email: the page re-reads under the API's rules.
+/// </summary>
+public class WorkspaceChanged : ChangeMessage
+{
+    public string WorkspaceId { get; set; } = string.Empty;
 }
 
 /// <summary>An agent's registration on this account moved (approved, denied, claimed). Carries no registration id: its id is its device code.</summary>

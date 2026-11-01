@@ -39,22 +39,22 @@ public class TestAccountsTests
     }
 
     [Test]
-    public void An_organisation_a_test_account_opened_is_skipped_and_one_a_real_account_opened_is_not()
+    public void A_workspace_a_test_account_opened_is_skipped_and_one_a_real_account_opened_is_not()
     {
         var gate = new TestAccounts(Start);
         gate.Learn("IndividualOnboardedV1", Json(new { Email = "lane-1@example.com" }), Meta("e2e1a2b3-0000-4000-8000-000000000001", null));
-        var organisation = Meta("f96499af-0000-4000-8000-000000000004", "f96499af-0000-4000-8000-000000000004");
-        gate.Learn("OrganisationOnboardedV1", Json(new { OwnerId = "e2e1a2b3-0000-4000-8000-000000000001" }), organisation);
+        var workspace = Meta("f96499af-0000-4000-8000-000000000004", "f96499af-0000-4000-8000-000000000004");
+        gate.Learn("WorkspaceCreatedV1", Json(new { OwnerId = "e2e1a2b3-0000-4000-8000-000000000001" }), workspace);
         var theirs = Meta("f1c9a7ed-0000-4000-8000-000000000005", "f1c9a7ed-0000-4000-8000-000000000005");
-        gate.Learn("OrganisationOnboardedV1", Json(new { OwnerId = "be9e0176-0000-4000-8000-000000000006" }), theirs);
+        gate.Learn("WorkspaceCreatedV1", Json(new { OwnerId = "be9e0176-0000-4000-8000-000000000006" }), theirs);
         var unknownOwner = Meta("a1c9a7ed-0000-4000-8000-000000000009", "a1c9a7ed-0000-4000-8000-000000000009");
-        gate.Learn("OrganisationOnboardedV1", Json(new { OwnerId = "e2e99999-0000-4000-8000-000000000010" }), unknownOwner);
-        Assert.That((gate.Skips(false, LastWeek, "BillingIdentitySetV1", organisation), gate.Skips(false, LastWeek, "BillingIdentitySetV1", theirs), gate.Skips(false, LastWeek, "BillingIdentitySetV1", unknownOwner)),
-            Is.EqualTo((true, false, false)), "only an owner known to be a lane's makes its organisation one: an id alone is not enough");
+        gate.Learn("WorkspaceCreatedV1", Json(new { OwnerId = "e2e99999-0000-4000-8000-000000000010" }), unknownOwner);
+        Assert.That((gate.Skips(false, LastWeek, "BillingIdentitySetV1", workspace), gate.Skips(false, LastWeek, "BillingIdentitySetV1", theirs), gate.Skips(false, LastWeek, "BillingIdentitySetV1", unknownOwner)),
+            Is.EqualTo((true, false, false)), "only an owner known to be a lane's makes its workspace one: an id alone is not enough");
     }
 
     [Test]
-    public void A_test_persons_own_documents_from_a_real_organisation_are_skipped_by_id()
+    public void A_test_persons_own_documents_from_a_real_workspace_are_skipped_by_id()
     {
         var gate = new TestAccounts(Start);
         gate.Learn("IndividualOnboardedV1", Json(new { Email = "lane-1@example.com" }), Meta("e2e1a2b3-0000-4000-8000-000000000001", null));

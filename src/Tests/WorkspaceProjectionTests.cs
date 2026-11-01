@@ -1,0 +1,289 @@
+using Windlet.Synchroniser.Contracts.Events.Accounting;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform;
+using Windlet.Synchroniser.Platform.Model;
+using Windlet.Synchroniser.Tests.Fakes;
+
+namespace Windlet.Synchroniser.Tests;
+
+/// <summary>
+/// Workspaces (behavioralstate/spec#200): the workspace's account is an Account in its own partition; its people are a Member in
+/// the workspace's partition (what the gates read), a Membership in the person's (their list), and an Invitation in the platform's.
+/// </summary>
+public class WorkspaceProjectionTests
+{
+    private const string Workspace = "7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    private const string Owner = "6f2a1c4e-1111-4bbb-9ccc-000000000001";
+    private const string Maria = "6f2a1c4e-2222-4bbb-9ccc-000000000002";
+    private const string Invitation = "a1b2c3d4-0000-4000-8000-000000000001";
+    private const string Platform = SynchroniserService.PlatformTenantId;
+    private static readonly DateTime T0 = new(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
+
+    private FakePlatformStore _store = null!;
+    private FakePublisher _hub = null!;
+    private RecordingLogger _log = null!;
+    private SynchroniserService _sut = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _store = new FakePlatformStore();
+        _hub = new FakePublisher();
+        _log = new RecordingLogger();
+        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log);
+    }
+
+    private void Send(object evt, DateTime at, string tenant = Workspace, IReadOnlyDictionary<string, string>? more = null)
+    {
+        var (data, metadata) = Events.Of(evt, tenant, tenant, at, more);
+        _sut.ProcessEventAppeared(evt.GetType().Name, data, metadata);
+    }
+
+    private PlatformDoc? Find(string id, string tenant) => _store.TryGet(id, tenant, out var doc) ? doc : null;
+    private List<(string Group, WorkspaceChanged Message)> Told() =>
+        _hub.Told.Where(m => m.Message is WorkspaceChanged).Select(m => (m.TenantId, (WorkspaceChanged)m.Message)).ToList();
+
+    private void Open()
+    {
+        Send(new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, T0);
+        Send(new WorkspaceOnboardedV1 { Name = "Acme Robotics", OwnerId = Owner, CreatedAt = T0 }, T0);
+    }
+
+    private void Invite(string id = Invitation, string email = "maria@example.com", DateTime? at = null) =>
+        Send(new MemberInvitedV1 { InvitationId = id, Email = email, WorkspaceName = "Acme Robotics", InvitedBy = Owner, InvitedByEmail = "owner@example.com", Role = "member", InvitedAt = at ?? T0.AddMinutes(5), ExpiresAt = T0.AddDays(14) }, at ?? T0.AddMinutes(5));
+
+    private void InviteAndJoin()
+    {
+        Invite();
+        Send(new MemberJoinedV1 { InvitationId = Invitation, MemberId = Maria, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddHours(1) }, T0.AddHours(1));
+    }
+
+    [Test]
+    public void The_workspace_is_an_account_of_its_own_and_its_owner_is_a_member_who_holds_it_in_their_list()
+    {
+        Open();
+
+        var account = Find(Workspace, Workspace)!;
+        Assert.That((account.DocType, account.Kind, account.TenantId, account.Name, account.OwnerId, account.Email, account.CreatedAt, account.LegalName, account.BillingSetAt, account.KeyHash),
+            Is.EqualTo((DocTypes.Account, (string?)"workspace", (string?)Workspace, (string?)"Acme Robotics", (string?)Owner, (string?)null, (DateTime?)T0, (string?)null, (DateTime?)null, (string?)null)), "a name alone: no billing identity, no key");
+        var member = Find($"member:{Owner}", Workspace)!;
+        Assert.That((member.DocType, member.MemberId, member.Role, member.Email, member.WorkspaceId, member.TenantId), Is.EqualTo((DocTypes.Member, (string?)Owner, (string?)"owner", (string?)"owner@example.com", (string?)Workspace, (string?)Workspace)));
+        var membership = Find($"membership:{Workspace}", Owner)!;
+        Assert.That((membership.DocType, membership.TenantId, membership.Role, membership.Name, membership.WorkspaceId), Is.EqualTo((DocTypes.Membership, (string?)Owner, (string?)"owner", (string?)"Acme Robotics", (string?)Workspace)));
+        Assert.That(Find(Owner, Owner), Is.Null, "nothing of the owner's own account is written");
+        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Owner }), "the workspace's page and the owner's list both re-read");
+    }
+
+    [Test]
+    public void An_owner_named_in_upper_case_is_keyed_as_the_read_model_keys_a_person()
+    {
+        Send(new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner.ToUpperInvariant(), CreatedAt = T0 }, T0);
+        Send(new WorkspaceOnboardedV1 { Name = "Acme Robotics", OwnerId = Owner.ToUpperInvariant(), CreatedAt = T0 }, T0);
+
+        Assert.That((Find($"member:{Owner}", Workspace)?.MemberId, Find(Workspace, Workspace)?.OwnerId), Is.EqualTo(((string?)Owner, (string?)Owner)));
+    }
+
+    [Test]
+    public void The_workspaces_account_folds_per_account_facts_as_a_persons_does()
+    {
+        Open();
+        Send(new BillingIdentitySetV1 { LegalName = "Acme Ltd", AddressLines = ["1 High St"], Country = "GB", BillingEmail = "b@acme.com", SetAt = T0.AddMinutes(2) }, T0.AddMinutes(2));
+        Send(new AccountClosedV1 { Reason = "workspace closed", ClosedAt = T0.AddDays(1) }, T0.AddDays(1));
+
+        var account = Find(Workspace, Workspace)!;
+        Assert.That((account.LegalName, account.BillingSetAt, account.ClosedAt, account.ClosedReason), Is.EqualTo(((string?)"Acme Ltd", (DateTime?)T0.AddMinutes(2), (DateTime?)T0.AddDays(1), (string?)"workspace closed")));
+    }
+
+    [Test]
+    public void An_invitation_waits_in_the_platform_partition_and_joining_makes_a_member_in_both_partitions()
+    {
+        Open();
+        _hub.Told.Clear();
+        Invite();
+
+        var waiting = Find(Invitation, Platform)!;
+        Assert.That((waiting.DocType, waiting.Status, waiting.Email, waiting.WorkspaceId, waiting.Name, waiting.InvitedBy, waiting.InvitedByEmail, waiting.Role, waiting.ExpiresAt),
+            Is.EqualTo((DocTypes.Invitation, (string?)"pending", (string?)"maria@example.com", (string?)Workspace, (string?)"Acme Robotics", (string?)Owner, (string?)"owner@example.com", (string?)"member", (DateTime?)T0.AddDays(14))));
+
+        Send(new MemberJoinedV1 { InvitationId = Invitation, MemberId = Maria, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddHours(1) }, T0.AddHours(1));
+
+        Assert.That(Find(Invitation, Platform)!.Status, Is.EqualTo("accepted"));
+        var member = Find($"member:{Maria}", Workspace)!;
+        Assert.That((member.Role, member.Email, member.Name), Is.EqualTo(((string?)"member", (string?)"maria@example.com", (string?)"Acme Robotics")));
+        Assert.That(Find($"membership:{Workspace}", Maria)!.Name, Is.EqualTo("Acme Robotics"));
+        Assert.That(Told().Select(t => t.Group), Is.EqualTo(new[] { Workspace, Workspace, Maria }), "the invitation told the workspace; the join told it and Maria");
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(Told().Select(t => t.Message)), Does.Not.Contain("maria@"), "never the invited email on the wire");
+    }
+
+    [Test]
+    public void An_invitation_names_who_sent_it()
+    {
+        Open();
+        Send(new MemberInvitedV1 { InvitationId = Invitation, Email = "maria@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, InvitedAt = T0, ExpiresAt = T0.AddDays(14) }, T0,
+            more: new Dictionary<string, string> { ["sender-id"] = Owner, ["sender-kind"] = "agent" });
+
+        Assert.That((Find(Invitation, Platform)!.SenderId, Find(Invitation, Platform)!.SenderKind), Is.EqualTo(((string?)Owner, (string?)"agent")));
+    }
+
+    [Test]
+    public void A_declined_or_withdrawn_invitation_reads_so_and_makes_nobody_a_member()
+    {
+        Open();
+        Invite();
+        Send(new InvitationDeclinedV1 { InvitationId = Invitation, DeclinedAt = T0.AddMinutes(30) }, T0.AddMinutes(30));
+        Assert.That(Find(Invitation, Platform)!.Status, Is.EqualTo("declined"));
+
+        const string second = "a1b2c3d4-0000-4000-8000-000000000002";
+        Invite(second, "luca@example.com");
+        Send(new InvitationCancelledV1 { InvitationId = second, CancelledBy = Owner, CancelledAt = T0.AddMinutes(40) }, T0.AddMinutes(40));
+        Assert.That(Find(second, Platform)!.Status, Is.EqualTo("cancelled"));
+        Assert.That(_store.MembersOf(Workspace), Has.Count.EqualTo(1), "the owner alone");
+    }
+
+    [Test]
+    public void A_removed_or_departed_member_is_gone_from_both_partitions_at_once()
+    {
+        Open();
+        InviteAndJoin();
+        _hub.Told.Clear();
+
+        Send(new MemberRemovedV1 { MemberId = Maria, RemovedBy = Owner, RemovedAt = T0.AddHours(2) }, T0.AddHours(2));
+
+        Assert.That(Find($"member:{Maria}", Workspace), Is.Null, "the gates say no at their next call");
+        Assert.That(_hub.RemovedFromGroups, Does.Contain((Maria, Workspace)), "and their open connections leave the workspace's group now");
+        Assert.That(Find($"membership:{Workspace}", Maria), Is.Null, "and their list no longer holds it");
+        Assert.That(Told().Select(t => (t.Group, t.Message.Event)), Is.EqualTo(new[] { (Workspace, nameof(MemberRemovedV1)), (Maria, nameof(MemberRemovedV1)) }));
+
+        InviteAndJoin();
+        Send(new MemberLeftV1 { MemberId = Maria, LeftAt = T0.AddHours(3) }, T0.AddHours(3));
+        Assert.That(Find($"member:{Maria}", Workspace), Is.Null);
+        Assert.That(Find($"membership:{Workspace}", Maria), Is.Null);
+    }
+
+    [Test]
+    public void A_hand_over_swaps_the_two_roles_in_both_partitions_and_the_account_names_its_new_owner()
+    {
+        Open();
+        InviteAndJoin();
+        _hub.Told.Clear();
+
+        Send(new WorkspaceHandedOverV1 { FromOwnerId = Owner, ToOwnerId = Maria, HandedOverAt = T0.AddHours(2) }, T0.AddHours(2));
+
+        Assert.That((Find($"member:{Maria}", Workspace)!.Role, Find($"member:{Owner}", Workspace)!.Role), Is.EqualTo(((string?)"owner", (string?)"member")), "what the gates read");
+        Assert.That((Find($"membership:{Workspace}", Maria)!.Role, Find($"membership:{Workspace}", Owner)!.Role), Is.EqualTo(((string?)"owner", (string?)"member")), "what their lists show");
+        Assert.That(Find(Workspace, Workspace)!.OwnerId, Is.EqualTo(Maria));
+        Assert.That(Told().Select(t => (t.Group, t.Message.Event)), Is.EqualTo(new[] {
+            (Workspace, nameof(WorkspaceHandedOverV1)), (Owner, nameof(WorkspaceHandedOverV1)), (Maria, nameof(WorkspaceHandedOverV1)) }), "both people hear it");
+    }
+
+    [Test]
+    public void Closing_takes_every_member_out_and_closes_the_invitations_still_waiting()
+    {
+        Open();
+        InviteAndJoin();
+        const string waiting = "a1b2c3d4-0000-4000-8000-000000000003";
+        Invite(waiting, "luca@example.com", T0.AddHours(2));
+
+        Send(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddDays(1) }, T0.AddDays(1));
+
+        Assert.That(_store.MembersOf(Workspace), Is.Empty);
+        Assert.That(Find($"membership:{Workspace}", Owner), Is.Null);
+        Assert.That(Find($"membership:{Workspace}", Maria), Is.Null);
+        Assert.That(Find(waiting, Platform)!.Status, Is.EqualTo("closed"));
+        Assert.That(Find(Invitation, Platform)!.Status, Is.EqualTo("accepted"), "an answered invitation keeps its answer");
+    }
+
+    [Test]
+    public void Another_workspaces_people_and_invitations_are_untouched_by_a_close()
+    {
+        const string other = "7c1e2d3f-4a5b-4c6d-8e9f-000000000099";
+        const string theirs = "a1b2c3d4-0000-4000-8000-000000000099";
+        Open();
+        Send(new WorkspaceCreatedV1 { Name = "Other", OwnerId = Maria, CreatedAt = T0 }, T0, other);
+        Send(new MemberInvitedV1 { InvitationId = theirs, Email = "luca@example.com", WorkspaceName = "Other", InvitedBy = Maria, InvitedAt = T0, ExpiresAt = T0.AddDays(14) }, T0, other);
+
+        Send(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddDays(1) }, T0.AddDays(1));
+
+        Assert.That(Find($"member:{Maria}", other), Is.Not.Null);
+        Assert.That(Find(theirs, Platform)!.Status, Is.EqualTo("pending"));
+    }
+
+    [Test]
+    public void Live_what_is_told_is_searchable_first_and_the_invited_person_hears_it_on_their_own_group_without_the_email()
+    {
+        _sut.StartLiveProcessing();
+        // Maria has an account already; Luca does not.
+        _store.Index(new PlatformDoc { Id = Maria, DocType = DocTypes.Account, TenantId = Maria, Email = "maria@example.com" }, Maria);
+        Open();
+        _hub.Told.Clear();
+        _store.MadeSearchable.Clear();
+
+        Invite();
+        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Maria }), "the workspace's members page and Maria's own page re-read");
+        Assert.That(_store.MadeSearchable, Has.Count.EqualTo(1), "the one index, searchable once before they are told");
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(Told().Select(t => t.Message)), Does.Not.Contain("maria@"));
+
+        _hub.Told.Clear();
+        Invite("a1b2c3d4-0000-4000-8000-000000000009", "luca@example.com");
+        Assert.That(Told().Select(t => t.Group), Is.EqualTo(new[] { Workspace }), "nobody else to tell until Luca has an account");
+
+        _hub.Told.Clear();
+        Send(new InvitationCancelledV1 { InvitationId = Invitation, CancelledBy = Owner, CancelledAt = T0.AddMinutes(6) }, T0.AddMinutes(6));
+        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Maria }), "the withdrawal reaches them too");
+    }
+
+    [Test]
+    public void Live_a_close_tells_everyone_once_and_makes_the_index_searchable_once()
+    {
+        _sut.StartLiveProcessing();
+        _store.Index(new PlatformDoc { Id = "luca", DocType = DocTypes.Account, TenantId = "luca", Email = "luca@example.com" }, "luca");
+        Open();
+        InviteAndJoin();
+        Invite("a1b2c3d4-0000-4000-8000-000000000003", "luca@example.com", T0.AddHours(2));
+        _hub.Told.Clear();
+        _store.MadeSearchable.Clear();
+
+        Send(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddDays(1) }, T0.AddDays(1));
+
+        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Owner, Maria, "luca" }), "the owner, the member, and Luca whose invitation closed: once each");
+        Assert.That(_store.MadeSearchable, Has.Count.EqualTo(1));
+        Assert.That(_hub.RemovedFromGroups, Is.EquivalentTo(new[] { (Owner, Workspace), (Maria, Workspace) }));
+    }
+
+    [Test]
+    public void A_catch_up_tells_nobody_and_finds_no_account_by_email()
+    {
+        Open();
+        InviteAndJoin();
+
+        Assert.That(_hub.Told.Where(t => t.Message is WorkspaceChanged).Select(t => t.Live), Is.All.False, "the real publisher drops what is not live");
+        Assert.That(_store.MadeSearchable, Is.Empty);
+        Assert.That(_store.EmailSearches, Is.Zero);
+    }
+
+    [Test]
+    public void A_fact_about_an_invitation_never_made_is_a_gap_logged_and_no_document()
+    {
+        Open();
+        Send(new InvitationDeclinedV1 { InvitationId = Invitation, DeclinedAt = T0.AddMinutes(30) }, T0.AddMinutes(30));
+
+        Assert.That(Find(Invitation, Platform), Is.Null);
+        Assert.That(_log.Errors.Count(e => e.Contains("never declared")), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void A_fact_with_no_tenant_is_logged_and_folds_nothing()
+    {
+        var (data, metadata) = Events.Of(new MemberLeftV1 { MemberId = Maria, LeftAt = T0 }, Workspace, null, T0);
+        _sut.ProcessEventAppeared(nameof(MemberLeftV1), data, metadata);
+
+        Assert.That(_log.Errors.Count(e => e.Contains("no tenant-id")), Is.EqualTo(1));
+        Assert.That(_hub.RemovedFromGroups, Is.Empty);
+    }
+
+    [Test]
+    public void Every_message_of_a_workspace_carries_ids_and_the_event_only()
+    {
+        Assert.That(typeof(WorkspaceChanged).GetProperties().Select(p => p.Name), Is.EquivalentTo(new[] { "TenantId", "WorkspaceId", "Event", "Applies" }));
+    }
+}
