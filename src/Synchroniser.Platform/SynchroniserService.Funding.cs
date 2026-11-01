@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using KurrentDB.Client;
 using Microsoft.Extensions.Logging;
 using Windlet.Synchroniser.Contracts.Events.Accounting;
 using Windlet.Synchroniser.Core;
@@ -59,9 +60,10 @@ public partial class SynchroniserService
             return;
         }
 
-        var position = Recorded is { } recorded ? (long)recorded.CommitPosition : (long?)null;
+        // The whole position: the events of one append share a commit position and differ by their prepare position.
+        var position = Recorded;
         long balance;
-        if (position is { } here && cash?.CashPosition >= here)
+        if (position is { } here && AddedUpTo(cash) is { } added && added >= here)
         {
             if (fact?.CashBalance is not { } left)
             {
@@ -82,11 +84,16 @@ public partial class SynchroniserService
             Indexer.Index(new PlatformDoc
             {
                 Id = CashId, DocType = DocTypes.Cash, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at,
-                CashBalance = balance, CashPosition = position ?? cash?.CashPosition
+                CashBalance = balance,
+                CashPosition = (long?)position?.CommitPosition ?? cash?.CashPosition,
+                CashPreparePosition = (long?)position?.PreparePosition ?? cash?.CashPreparePosition
             }, account);
             if (LiveProcessingStarted) Indexer.WaitForIndex(account);
             TellAccount(account, eventName, at);
         }
         _changes.Append(Recorded, told(account, balance));
     }
+
+    private static Position? AddedUpTo(PlatformDoc? cash) =>
+        cash is { CashPosition: { } commit, CashPreparePosition: { } prepare } ? new Position((ulong)commit, (ulong)prepare) : null;
 }

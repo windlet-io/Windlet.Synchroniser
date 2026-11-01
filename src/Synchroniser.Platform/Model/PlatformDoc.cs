@@ -144,6 +144,7 @@ public class PlatformDoc : IPartitionedDocument
     public long? CashBalance { get; set; }
     /// <summary>Cash: the store's position of the last fact it added, so what a start replays over this index adds nothing.</summary>
     public long? CashPosition { get; set; }
+    public long? CashPreparePosition { get; set; }
     /// <summary>CashFact: the fact, as the stream tells it (CashGranted).</summary>
     public string? CashFactType { get; set; }
     /// <summary>CashFact: what it is for, the id it is taken once by (the grant's).</summary>

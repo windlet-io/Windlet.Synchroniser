@@ -36,11 +36,11 @@ public class CashTests
         _store.MadeSearchable.Clear();
     }
 
-    private Task Grant(string grantId, long amount, DateTime at, ulong position, string tenant = Tenant)
+    private Task Grant(string grantId, long amount, DateTime at, ulong position, string tenant = Tenant, ulong? prepare = null)
     {
         var (data, meta) = Events.Of(new CashGrantedV1 { GrantId = grantId, Amount = amount, Reason = "beta credit", At = at }, tenant, tenant, at,
             new Dictionary<string, string> { ["sender-id"] = Admin, ["sender-kind"] = "admin" });
-        return _sut.FoldAsync(nameof(CashGrantedV1), at, data.GetRawText(), meta.GetRawText(), default, new Position(position, position));
+        return _sut.FoldAsync(nameof(CashGrantedV1), at, data.GetRawText(), meta.GetRawText(), default, new Position(position, prepare ?? position));
     }
 
     [Test]
@@ -74,6 +74,19 @@ public class CashTests
 
         await Grant("g-3", 3_000_000, T0.AddMinutes(2), 300);
         Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(29_000_000));
+    }
+
+    [Test]
+    public async Task Two_facts_of_one_append_share_a_commit_position_and_each_adds_once()
+    {
+        await Grant("g-1", 25_000_000, T0, 500, prepare: 480);
+        await Grant("g-2", 1_000_000, T0, 500, prepare: 500);
+        Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(26_000_000));
+        Assert.That(_store[SynchroniserService.CashFactId("CashGranted", "g-2"), Tenant].CashBalance, Is.EqualTo(26_000_000));
+
+        await Grant("g-1", 25_000_000, T0, 500, prepare: 480);
+        await Grant("g-2", 1_000_000, T0, 500, prepare: 500);
+        Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(26_000_000));
     }
 
     [Test]
