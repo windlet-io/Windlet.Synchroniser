@@ -132,7 +132,7 @@ public partial class SynchroniserService
             var factDoc = new PlatformDoc
             {
                 Id = factId, DocType = DocTypes.CashFact, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at,
-                CashFactType = type, CashRef = reference, CashAmount = amount, CashBalance = balance, CashKey = CashKey(at, reference), Reason = Text(reason),
+                CashFactType = type, CashRef = reference, CashAmount = amount, CashBalance = balance, CashKey = type == "CashRestored" ? $"{CashKey(at, reference)}:restored" : CashKey(at, reference), Reason = Text(reason),
                 SenderId = ctx.SenderId, SenderKind = ctx.SenderKind
             };
             detail?.Invoke(factDoc);

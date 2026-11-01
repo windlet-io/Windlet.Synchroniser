@@ -188,6 +188,17 @@ public class CashTests
         Ref = reference, PaymentRef = payment, Amount = amount, Reason = "the dispute was opened", At = at
     }, nameof(CashTakenBackV1), at, position);
 
+    [Test]
+    public async Task A_taking_and_its_restoring_in_one_second_keep_two_places_in_the_history_in_their_order()
+    {
+        await TakenBack("re_1", "pay_1", 5_000_000, T0, 100);
+        await Restored("re_1", 5_000_000, T0, 200);
+
+        var taken = _store[SynchroniserService.CashFactId("CashTakenBack", "re_1"), Tenant];
+        var restored = _store[SynchroniserService.CashFactId("CashRestored", "re_1"), Tenant];
+        Assert.That(string.CompareOrdinal(taken.CashKey, restored.CashKey), Is.Negative, "history pages by this key below the last it served, so a shared one would lose a fact");
+    }
+
     private Task Restored(string reference, long amount, DateTime at, ulong position) => Fold(new CashRestoredV1
     {
         Ref = reference, Amount = amount, Reason = "the dispute was won", At = at
