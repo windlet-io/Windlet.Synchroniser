@@ -20,6 +20,7 @@ public class Program
         builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "http://localhost:5185");
         builder.Logging.ClearProviders();
         builder.Logging.AddSimpleConsole(options => { options.SingleLine = true; options.TimestampFormat = "yyyy-MM-dd HH:mm:ss "; });
+        builder.Logging.AddShippedLogs();
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
         var settings = BuildConfig().Get<Settings>() ?? new Settings();
