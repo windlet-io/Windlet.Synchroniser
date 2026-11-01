@@ -119,7 +119,7 @@ opaque, with `account` (the ordering account) and `node_id` (once placed) added 
 `windletaudience`. `NodeStateChanged` on it carries `node_id` too, for every node whatever its account, and `NodeRegistered`
 (`node_id`, `node`, `owner`: `{kind: "fleet"}` for `FleetTenantId`, else `{kind: "hosted", account}`) is told there alone, as is `NodeStatusChanged` (`node_id`, `node`, `status`: onboarding, onboarded, open, closed, retired) for a
 node's lifecycle, and `PlatformSettingSet` (`name`, `value`, `set_by`, correlated by the setting's name) once a platform setting's
-document is searchable. No reading is ever
+document is searchable, and `AccountPriceSet` (`account`, `name`, `value`, `set_by`) for an account's `price.` setting. No reading is ever
 on it. Its copies are told from the change stream's checkpoint on, as every fact is: a fact at or before the checkpoint is not told again, so the feed has no backfill, and a fact recorded after the checkpoint but before this change was deployed is told on the first replay, late, with its old time (a node registered in that gap reaches the feed as `NodeRegistered` late; every node registered earlier is seen through get-fleet, never the stream). Not written when
 `BUS_LINK` is empty; held in memory (10 000 at most once live) and retried while the broker is away.
 

@@ -429,6 +429,9 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         }, account);
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         TellAccount(account, nameof(TenantSettingSetV1), at);
+        // A price only an administrator sets for this account (spec#201): told to the administrators, never on the account's own stream.
+        if (e.Name.StartsWith("price.", StringComparison.Ordinal))
+            _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("AccountPriceSet", new JsonObject { ["account"] = account, ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))]);
     }
 
     // ── helpers ──

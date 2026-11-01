@@ -43,6 +43,40 @@ public class TenantSettingTests
     }
 
     [Test]
+    public void A_price_an_administrator_set_is_told_on_the_admin_feed_and_never_on_the_accounts_stream()
+    {
+        var changes = new FakeChangeStream();
+        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        sut.StartLiveProcessing();
+        var evt = new TenantSettingSetV1 { Name = "price.small.consumer.base", Value = "20000", SetAt = T0 };
+        var (data, meta) = Events.Of(evt, Tenant, Tenant, T0, new Dictionary<string, string> { ["sender-id"] = "admin-1", ["sender-kind"] = "admin" });
+        sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
+
+        var told = changes.Appended.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AccountPriceSet"));
+            Assert.That(told.TenantId, Is.EqualTo(SynchroniserService.AdminFeed));
+            Assert.That(told.Envelope["data"]!["account"]!.GetValue<string>(), Is.EqualTo(Tenant));
+            Assert.That(told.Envelope["data"]!["name"]!.GetValue<string>(), Is.EqualTo("price.small.consumer.base"));
+            Assert.That(told.Envelope["data"]!["value"]!.GetValue<string>(), Is.EqualTo("20000"));
+            Assert.That(told.Envelope["data"]!["set_by"]!.GetValue<string>(), Is.EqualTo("admin-1"));
+        });
+    }
+
+    [Test]
+    public void A_setting_that_is_no_price_tells_the_admin_feed_nothing()
+    {
+        var changes = new FakeChangeStream();
+        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        sut.StartLiveProcessing();
+        var (data, meta) = Events.Of(new TenantSettingSetV1 { Name = Upgrades, Value = "automatic", SetAt = T0 }, Tenant, Tenant, T0);
+        sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
+
+        Assert.That(changes.Appended, Is.Empty);
+    }
+
+    [Test]
     public void A_setting_is_one_document_in_the_accounts_partition_holding_its_latest_value()
     {
         Set("automatic", T0);
