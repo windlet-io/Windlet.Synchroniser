@@ -50,7 +50,7 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 | Message | Told to | When |
 |---|---|---|
 | `AccountChanged` | the account | onboarded, billing identity set, key issued, key revoked, handed over, closed |
-| `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable | a workspace opened, an invitation made, answered or withdrawn, a member joined, removed or gone, a hand-over, a close |
+| `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable | a workspace opened, an invitation made, answered or withdrawn, its email sent or refused, a member joined, removed or gone, a hand-over, a close |
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
