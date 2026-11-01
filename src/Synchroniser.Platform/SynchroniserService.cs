@@ -152,6 +152,9 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(TenantSettingSetV1), HandleTenantSettingSetV1 },
         // ── Funding (Windlet.Accounting): an account's cash, SynchroniserService.Funding.cs ──
         { nameof(CashGrantedV1), (d, m) => HandleCashGrantedV1(d, m) },
+        { nameof(CashBoughtV1), (d, m) => HandleCashBoughtV1(d, m) },
+        { nameof(CashTakenBackV1), (d, m) => HandleCashTakenBackV1(d, m) },
+        { nameof(CashRestoredV1), (d, m) => HandleCashRestoredV1(d, m) },
         // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
         { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
         { nameof(Market.JobQueuedV2), HandleJobQueuedV2 },

@@ -172,6 +172,114 @@ public class CashTests
         Assert.That(repo.Holds(new PlatformDoc { Id = SynchroniserService.CashId, DocType = DocTypes.Cash }), Is.True);
     }
 
+    private Task Fold<T>(T e, string name, DateTime at, ulong position, string tenant = Tenant) where T : class
+    {
+        var (data, meta) = Events.Of(e, tenant, tenant, at, new Dictionary<string, string> { ["sender-id"] = "payment-webhook", ["sender-kind"] = "system" });
+        return _sut.FoldAsync(name, at, data.GetRawText(), meta.GetRawText(), default, new Position(position, position));
+    }
+
+    private Task Bought(string payment, long amount, DateTime at, ulong position, string customer = "cus_1") => Fold(new CashBoughtV1
+    {
+        PaymentRef = payment, Amount = amount, Currency = "EUR", Kind = "top-up", CustomerRef = customer, InvoiceRef = "in_1", BoughtBy = "person-1", At = at
+    }, nameof(CashBoughtV1), at, position);
+
+    private Task TakenBack(string reference, string payment, long amount, DateTime at, ulong position) => Fold(new CashTakenBackV1
+    {
+        Ref = reference, PaymentRef = payment, Amount = amount, Reason = "the dispute was opened", At = at
+    }, nameof(CashTakenBackV1), at, position);
+
+    private Task Restored(string reference, long amount, DateTime at, ulong position) => Fold(new CashRestoredV1
+    {
+        Ref = reference, Amount = amount, Reason = "the dispute was won", At = at
+    }, nameof(CashRestoredV1), at, position);
+
+    [Test]
+    public async Task A_purchase_adds_what_it_bought_before_tax_keeps_who_bought_it_and_the_customer_on_the_cash_document()
+    {
+        await Bought("pay_1", 50_000_000, T0, 100);
+
+        var cash = _store[SynchroniserService.CashId, Tenant];
+        var fact = _store[SynchroniserService.CashFactId("CashBought", "pay_1"), Tenant];
+        Assert.Multiple(() =>
+        {
+            Assert.That((cash.CashBalance, cash.CashCustomerRef), Is.EqualTo(((long?)50_000_000, (string?)"cus_1")));
+            Assert.That((fact.CashFactType, fact.CashRef, fact.CashAmount, fact.CashBalance, fact.CashBoughtBy, fact.SenderKind), Is.EqualTo(((string?)"CashBought", (string?)"pay_1", (long?)50_000_000, (long?)50_000_000, (string?)"person-1", (string?)"system")));
+        });
+    }
+
+    [Test]
+    public async Task A_purchase_is_told_to_the_account_with_its_references_and_on_the_feed_without_the_customers()
+    {
+        await Bought("pay_1", 50_000_000, T0, 100);
+
+        var account = _stream.Appended.Single(t => t.TenantId == Tenant).Envelope;
+        var feed = _stream.Appended.Single(t => t.TenantId == SynchroniserService.AdminFeed).Envelope;
+        Assert.Multiple(() =>
+        {
+            Assert.That((account["type"]!.GetValue<string>(), account["correlationid"]!.GetValue<string>()), Is.EqualTo(("CashBought", "pay_1")));
+            Assert.That(account["data"]!.ToJsonString(), Is.EqualTo("""{"payment_ref":"pay_1","amount":50000000,"currency":"EUR","balance":50000000,"kind":"top-up","bought_by":"person-1","customer_ref":"cus_1","invoice_ref":"in_1"}"""));
+            Assert.That(feed["data"]!.ToJsonString(), Is.EqualTo($$"""{"payment_ref":"pay_1","amount":50000000,"currency":"EUR","balance":50000000,"kind":"top-up","bought_by":"person-1","account":"{{Tenant}}"}"""));
+        });
+    }
+
+    [Test]
+    public async Task Cash_taken_back_can_leave_the_balance_below_zero_and_a_restoration_adds_it_back_each_told()
+    {
+        await Bought("pay_1", 50_000_000, T0, 100);
+        await Fold(new CashGrantedV1 { GrantId = "g-1", Amount = 1, At = T0 }, nameof(CashGrantedV1), T0, 150);
+        await TakenBack("dp_1", "pay_1", 60_000_000, T0.AddMinutes(1), 200);
+
+        var taken = _store[SynchroniserService.CashFactId("CashTakenBack", "dp_1"), Tenant];
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(-9_999_999));
+            Assert.That((taken.CashAmount, taken.CashBalance, taken.CashPaymentRef, taken.Reason), Is.EqualTo(((long?)-60_000_000, (long?)-9_999_999, (string?)"pay_1", (string?)"the dispute was opened")));
+            Assert.That(_store[SynchroniserService.CashId, Tenant].CashCustomerRef, Is.EqualTo("cus_1"), "a later fact keeps the customer");
+        });
+        await Restored("dp_1", 60_000_000, T0.AddMinutes(2), 300);
+
+        Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(50_000_001));
+        var told = _stream.Appended.Where(t => t.TenantId == Tenant).Select(t => t.Envelope).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(told.Select(e => e["type"]!.GetValue<string>()), Is.EqualTo(new[] { "CashBought", "CashGranted", "CashTakenBack", "CashRestored" }));
+            Assert.That(told[2]["data"]!.ToJsonString(), Is.EqualTo("""{"ref":"dp_1","payment_ref":"pay_1","amount":60000000,"balance":-9999999,"reason":"the dispute was opened"}"""));
+            Assert.That(told[3]["data"]!.ToJsonString(), Is.EqualTo("""{"ref":"dp_1","amount":60000000,"balance":50000001,"reason":"the dispute was won"}"""));
+            Assert.That(_stream.Appended.Where(t => t.TenantId == SynchroniserService.AdminFeed).Select(t => t.Envelope["data"]!["account"]!.GetValue<string>()).Distinct(), Is.EqualTo(new[] { Tenant }));
+        });
+    }
+
+    [Test]
+    public async Task What_a_start_replays_of_the_money_facts_adds_nothing_and_the_customer_stays()
+    {
+        await Bought("pay_1", 50_000_000, T0, 100);
+        await TakenBack("re_1", "pay_1", 20_000_000, T0.AddMinutes(1), 200);
+        await Restored("re_1", 20_000_000, T0.AddMinutes(2), 300);
+
+        await Bought("pay_1", 50_000_000, T0, 100);
+        await TakenBack("re_1", "pay_1", 20_000_000, T0.AddMinutes(1), 200);
+        await Restored("re_1", 20_000_000, T0.AddMinutes(2), 300);
+
+        var cash = _store[SynchroniserService.CashId, Tenant];
+        Assert.Multiple(() =>
+        {
+            Assert.That((cash.CashBalance, cash.CashCustomerRef), Is.EqualTo(((long?)50_000_000, (string?)"cus_1")));
+            Assert.That(_store[SynchroniserService.CashFactId("CashTakenBack", "re_1"), Tenant].CashBalance, Is.EqualTo(30_000_000));
+        });
+    }
+
+    [Test]
+    public async Task A_money_fact_on_an_account_never_declared_or_naming_nothing_is_not_projected()
+    {
+        await Fold(new CashBoughtV1 { PaymentRef = "pay_1", Amount = 1, At = T0 }, nameof(CashBoughtV1), T0, 100, tenant: "c0ffee00-d898-40a0-b558-eaa6f748b6ab");
+        await Fold(new CashBoughtV1 { PaymentRef = "", Amount = 1, At = T0 }, nameof(CashBoughtV1), T0, 200);
+        await Fold(new CashTakenBackV1 { Ref = "", Amount = 1, At = T0 }, nameof(CashTakenBackV1), T0, 300);
+        await Fold(new CashRestoredV1 { Ref = "", Amount = 1, At = T0 }, nameof(CashRestoredV1), T0, 400);
+
+        Assert.That(_store.OfType(DocTypes.Cash), Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
+    }
+
     private sealed class TestablePlatformRepo() : PlatformDocumentRepo(new FakeElasticsearch().Client, "windlet-platform", 3_600_000, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
     {
         public bool Holds(PlatformDoc doc) => HeldUntilLive(doc);

@@ -269,6 +269,38 @@ public class CashGrantedV1
     public DateTime At { get; set; }
 }
 
+/// <summary>An account bought cash and the provider confirmed the payment (Funding; spec#203): its amount before tax in whole millionths, and the provider's references.</summary>
+public class CashBoughtV1
+{
+    public string PaymentRef { get; set; } = string.Empty;
+    public long Amount { get; set; }
+    public string Currency { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string CustomerRef { get; set; } = string.Empty;
+    public string? InvoiceRef { get; set; }
+    public string BoughtBy { get; set; } = string.Empty;
+    public DateTime At { get; set; }
+}
+
+/// <summary>Cash the provider says left an account (Funding; spec#203), a refund or a dispute's withdrawal, under its own Ref, in whole millionths before tax.</summary>
+public class CashTakenBackV1
+{
+    public string Ref { get; set; } = string.Empty;
+    public string PaymentRef { get; set; } = string.Empty;
+    public long Amount { get; set; }
+    public string? Reason { get; set; }
+    public DateTime At { get; set; }
+}
+
+/// <summary>Cash taken back that came back (Funding; spec#203), a dispute won or a refund that failed, under the Ref it was taken back by.</summary>
+public class CashRestoredV1
+{
+    public string Ref { get; set; } = string.Empty;
+    public long Amount { get; set; }
+    public string? Reason { get; set; }
+    public DateTime At { get; set; }
+}
+
 /// <summary>One of the account's own settings holds a new value (ManagingAccount, the account's stream; spec#148 decision 9); who set it is the metadata's sender (spec#149).</summary>
 public class TenantSettingSetV1
 {

@@ -145,10 +145,16 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>Cash: the store's position of the last fact it added, so what a start replays over this index adds nothing.</summary>
     public long? CashPosition { get; set; }
     public long? CashPreparePosition { get; set; }
-    /// <summary>CashFact: the fact, as the stream tells it (CashGranted).</summary>
+    /// <summary>Cash: the provider's customer of the account, from its last purchase, where the edge opens its payment portal; never served.</summary>
+    public string? CashCustomerRef { get; set; }
+    /// <summary>CashFact: the fact, as the stream tells it (CashGranted, CashBought, CashTakenBack, CashRestored).</summary>
     public string? CashFactType { get; set; }
-    /// <summary>CashFact: what it is for, the id it is taken once by (the grant's).</summary>
+    /// <summary>CashFact: what it is for, the id it is taken once by (a grant's, a payment's, a reversal's).</summary>
     public string? CashRef { get; set; }
+    /// <summary>CashFact: the payment a reversal reverses.</summary>
+    public string? CashPaymentRef { get; set; }
+    /// <summary>CashFact: who started a purchase; its sender is the system that relayed it.</summary>
+    public string? CashBoughtBy { get; set; }
     public long? CashAmount { get; set; }
     /// <summary>CashFact: the fact's time and what it is for, as text that sorts as the facts do; get-cash-history pages by it.</summary>
     public string? CashKey { get; set; }
