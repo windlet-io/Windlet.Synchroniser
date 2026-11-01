@@ -525,6 +525,38 @@ public class CatchUpFoldTests(Store store)
     }
 
     [Test]
+    public async Task A_start_that_replays_an_accounts_cash_over_the_last_index_adds_nothing_and_a_rebuilt_index_adds_it_once()
+    {
+        async Task History(Projector p)
+        {
+            p.Send(new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, Tenant, Tenant, T0);
+            foreach (var (grant, amount, position) in new[] { ("g-1", 25_000_000L, 100UL), ("g-2", 1_000_000L, 200UL) })
+            {
+                var (data, metadata) = Events.Of(new CashGrantedV1 { GrantId = grant, Amount = amount, Reason = "beta credit", At = T0 }, Tenant, Tenant, T0);
+                await p.Service.FoldAsync(nameof(CashGrantedV1), DateTime.UtcNow, data.GetRawText(), metadata.GetRawText(), default, new Position(position, position));
+            }
+        }
+
+        using (var fresh = Projection(live: false))
+        {
+            await History(fresh);
+            fresh.Repo.FlushAllTenants();
+            Assert.That(Stored(SynchroniserService.CashId), Is.Null, "a rebuilt index serves no part of a balance before the head");
+            fresh.Repo.WithNoDelay();
+        }
+        Assert.That(Stored(SynchroniserService.CashId)?.CashBalance, Is.EqualTo(26_000_000));
+        var before = Snapshot();
+
+        using var again = Projection(live: false);
+        await History(again);
+        again.Repo.FlushAllTenants();
+        Assert.That(Stored(SynchroniserService.CashId)?.CashBalance, Is.EqualTo(26_000_000), "the index keeps the balance through the replay");
+        again.Repo.WithNoDelay();
+
+        Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
+    }
+
+    [Test]
     public void A_start_that_replays_a_fleet_nodes_lifecycle_over_the_last_index_never_reads_a_spent_token_or_a_retired_key_as_live()
     {
         const string fleet = "fleet-001";

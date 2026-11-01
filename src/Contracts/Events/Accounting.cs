@@ -260,6 +260,15 @@ public class PlatformSettingSetV1
     public DateTime SetAt { get; set; }
 }
 
+/// <summary>An administrator gave an account cash (Funding, the tenant's stream; spec#203), in whole millionths of the menu's currency; who gave it is the metadata's sender (spec#149).</summary>
+public class CashGrantedV1
+{
+    public string GrantId { get; set; } = string.Empty;
+    public long Amount { get; set; }
+    public string? Reason { get; set; }
+    public DateTime At { get; set; }
+}
+
 /// <summary>One of the account's own settings holds a new value (ManagingAccount, the account's stream; spec#148 decision 9); who set it is the metadata's sender (spec#149).</summary>
 public class TenantSettingSetV1
 {

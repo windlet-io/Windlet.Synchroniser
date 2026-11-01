@@ -1,0 +1,92 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Windlet.Synchroniser.Contracts.Events.Accounting;
+using Windlet.Synchroniser.Core;
+using Windlet.Synchroniser.Platform.Model;
+
+namespace Windlet.Synchroniser.Platform;
+
+public partial class SynchroniserService
+{
+    /// <summary>The id of an account's one Cash document in its partition.</summary>
+    public const string CashId = "cash";
+
+    /// <summary>The id of one fact of an account's cash in its partition: its type and what it is for, so a replayed fact is the same document.</summary>
+    public static string CashFactId(string type, string reference) => $"cash:{type}:{reference}";
+
+    /// <summary>
+    /// What get-cash-history pages by: the fact's time, then what it is for, so the order of the text is the order of the facts,
+    /// and two facts of one instant still each have their own place.
+    /// </summary>
+    public static string CashKey(DateTime at, string reference) => $"{at.ToUniversalTime().ToString("yyyyMMdd'T'HHmmss.fffffff", CultureInfo.InvariantCulture)}:{reference}";
+
+    /// <summary>An administrator gave the account cash (spec#203): told to the account as what it can read, to the administrators with who gave it.</summary>
+    private void HandleCashGrantedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<CashGrantedV1>();
+        if (string.IsNullOrWhiteSpace(e.GrantId)) { Logger.LogError("{Event} names no grant: not projected", nameof(CashGrantedV1)); return; }
+        FoldCash(ctx, nameof(CashGrantedV1), "CashGranted", e.GrantId, e.Amount, e.Reason, At(e.At, ctx), (account, balance) =>
+        {
+            JsonObject Told() => new() { ["grant_id"] = e.GrantId, ["amount"] = e.Amount, ["balance"] = balance, ["reason"] = e.Reason };
+            var admin = Told();
+            admin["account"] = account;
+            admin["granted_by"] = ctx.SenderId;
+            var at = At(e.At, ctx);
+            return [new AccountEvent(account, Envelope("CashGranted", Told(), e.GrantId, at, node: null, nodeOnly: false)), new AccountEvent(AdminFeed, Envelope("CashGranted", admin, e.GrantId, at, node: null, nodeOnly: false))];
+        });
+    }
+
+    /// <summary>
+    /// One fact of an account's cash: a document of its own for the history, then the account's one Cash document, which adds it to the
+    /// balance. Every start replays the whole history over the index the last start left, where the balance already holds what it replays,
+    /// so the Cash document keeps the store's position of the last fact it added and adds only what comes after: one write says both, so
+    /// a stop between the two documents adds the fact once when it comes again. What a replay skips is still offered to the change
+    /// stream, which tells what is past its own checkpoint, with the balance that fact left. An account never declared takes none.
+    /// </summary>
+    private void FoldCash(EventContext ctx, string eventName, string type, string reference, long amount, string? reason, DateTime at, Func<string, long, IReadOnlyList<AccountEvent>> told)
+    {
+        var account = AccountOf(ctx);
+        if (!Load(account, account, DocTypes.Account, eventName, out _)) return;
+        var factId = CashFactId(type, reference);
+        var fact = _dataReader.TryGet(factId, account, out var heldFact) ? heldFact : null;
+        var cash = _dataReader.TryGet(CashId, account, out var heldCash) ? heldCash : null;
+        if (fact is not null && fact.DocType != DocTypes.CashFact || cash is not null && cash.DocType != DocTypes.Cash)
+        {
+            Logger.LogError("{Event} names a document of another kind in the account's partition: not projected over it", eventName);
+            return;
+        }
+
+        var position = Recorded is { } recorded ? (long)recorded.CommitPosition : (long?)null;
+        long balance;
+        if (position is { } here && cash?.CashPosition >= here)
+        {
+            if (fact?.CashBalance is not { } left)
+            {
+                Logger.LogError("{Event} was added to the balance and has no document: not told", eventName);
+                return;
+            }
+            balance = left;
+        }
+        else
+        {
+            balance = (cash?.CashBalance ?? 0) + amount;
+            Indexer.Index(new PlatformDoc
+            {
+                Id = factId, DocType = DocTypes.CashFact, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at,
+                CashFactType = type, CashRef = reference, CashAmount = amount, CashBalance = balance, CashKey = CashKey(at, reference), Reason = Text(reason),
+                SenderId = ctx.SenderId, SenderKind = ctx.SenderKind
+            }, account);
+            Indexer.Index(new PlatformDoc
+            {
+                Id = CashId, DocType = DocTypes.Cash, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at,
+                CashBalance = balance, CashPosition = position ?? cash?.CashPosition
+            }, account);
+            if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+            TellAccount(account, eventName, at);
+        }
+        _changes.Append(Recorded, told(account, balance));
+    }
+}

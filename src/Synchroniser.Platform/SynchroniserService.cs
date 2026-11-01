@@ -150,6 +150,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         // ── ConfiguringPlatform (Windlet.Accounting): the platform's settings, one document each in the platform's partition ──
         { nameof(PlatformSettingSetV1), HandlePlatformSettingSetV1 },
         { nameof(TenantSettingSetV1), HandleTenantSettingSetV1 },
+        // ── Funding (Windlet.Accounting): an account's cash, SynchroniserService.Funding.cs ──
+        { nameof(CashGrantedV1), (d, m) => HandleCashGrantedV1(d, m) },
         // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
         { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
         { nameof(Market.JobQueuedV2), HandleJobQueuedV2 },

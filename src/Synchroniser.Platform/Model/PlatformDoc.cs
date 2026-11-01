@@ -43,6 +43,10 @@ public static class DocTypes
     /// ManagingAccount stream. A setting never set has no document.
     /// </summary>
     public const string TenantSetting = "TenantSetting";
+    /// <summary>An account's cash (spec#203): id = <c>cash</c>, in its partition, folded from Windlet.Accounting's Funding stream. An account that never held any has no document.</summary>
+    public const string Cash = "Cash";
+    /// <summary>One fact of an account's cash (get-cash-history): id = <c>cash:</c>, its type and what it is for, in the account's partition.</summary>
+    public const string CashFact = "CashFact";
     /// <summary>One person in a workspace, what the gates read by id: id = <c>member:</c> and the person's id, in the WORKSPACE's partition.</summary>
     public const string Member = "Member";
     /// <summary>The same person's list of workspaces: id = <c>membership:</c> and the workspace's id, in the PERSON's partition.</summary>
@@ -134,6 +138,19 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? ClaimedAt { get; set; }
     /// <summary>AdminRegistration and Administrator: the administrator's id.</summary>
     public string? AdminId { get; set; }
+
+    // ── Cash and CashFact (the account's partition, in whole millionths of the menu's currency, never a double, spec#203) ──
+    /// <summary>Cash: what the facts add up to. CashFact: what that fact left it at.</summary>
+    public long? CashBalance { get; set; }
+    /// <summary>Cash: the store's position of the last fact it added, so what a start replays over this index adds nothing.</summary>
+    public long? CashPosition { get; set; }
+    /// <summary>CashFact: the fact, as the stream tells it (CashGranted).</summary>
+    public string? CashFactType { get; set; }
+    /// <summary>CashFact: what it is for, the id it is taken once by (the grant's).</summary>
+    public string? CashRef { get; set; }
+    public long? CashAmount { get; set; }
+    /// <summary>CashFact: the fact's time and what it is for, as text that sorts as the facts do; get-cash-history pages by it.</summary>
+    public string? CashKey { get; set; }
 
     // ── PlatformSetting (platform partition, id = the setting's name, also in Name); TenantSetting (the account's, id = setting:<name>) ──
     /// <summary>The setting's value as text, as it was set; Applies is when, SenderId and SenderKind who.</summary>
