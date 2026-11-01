@@ -160,6 +160,26 @@ public partial class SynchroniserService
         TellWorkspace(workspace, nameof(WorkspaceHandedOverV1), at, [from, to]);
     }
 
+    private void HandleInvitationEmailedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out _, out var workspace)) return;
+        var e = data.ToEvent<InvitationEmailedV1>();
+        if (!Load(e.InvitationId, PlatformTenantId, DocTypes.Invitation, nameof(InvitationEmailedV1), out var doc)) return;
+        doc.EmailedAt = e.EmailedAt; doc.EmailError = null; doc.Applies = e.EmailedAt;
+        Indexer.Index(doc, PlatformTenantId);
+        TellWorkspace(workspace, nameof(InvitationEmailedV1), e.EmailedAt);
+    }
+
+    private void HandleInvitationEmailRejectedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out _, out var workspace)) return;
+        var e = data.ToEvent<InvitationEmailRejectedV1>();
+        if (!Load(e.InvitationId, PlatformTenantId, DocTypes.Invitation, nameof(InvitationEmailRejectedV1), out var doc)) return;
+        doc.EmailError = string.IsNullOrWhiteSpace(e.Reason) ? "refused" : e.Reason; doc.Applies = e.RejectedAt;
+        Indexer.Index(doc, PlatformTenantId);
+        TellWorkspace(workspace, nameof(InvitationEmailRejectedV1), e.RejectedAt);
+    }
+
     private void SetRole(string workspace, string person, string role, DateTime at)
     {
         if (Load(MemberDocId(person), workspace, DocTypes.Member, nameof(WorkspaceHandedOverV1), out var member))

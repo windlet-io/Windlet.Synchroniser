@@ -126,6 +126,25 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
+    public void An_invitations_email_reads_as_sent_or_refused_with_the_status_only_and_tells_the_workspace()
+    {
+        const string second = "a1b2c3d4-0000-4000-8000-000000000002";
+        Open();
+        Invite();
+        Invite(second, "luca@example.com");
+        Assert.That((Find(Invitation, Platform)!.EmailedAt, Find(Invitation, Platform)!.EmailError), Is.EqualTo(((DateTime?)null, (string?)null)), "not yet sent");
+        _hub.Told.Clear();
+
+        Send(new InvitationEmailedV1 { InvitationId = Invitation, EmailedAt = T0.AddMinutes(6) }, T0.AddMinutes(6));
+        Send(new InvitationEmailRejectedV1 { InvitationId = second, Reason = "HTTP 400", RejectedAt = T0.AddMinutes(7) }, T0.AddMinutes(7));
+
+        Assert.That(Find(Invitation, Platform)!.EmailedAt, Is.EqualTo(T0.AddMinutes(6)));
+        Assert.That(Find(second, Platform)!.EmailError, Is.EqualTo("HTTP 400"));
+        Assert.That(Find(second, Platform)!.Status, Is.EqualTo("pending"), "the invitation still waits: only its email failed");
+        Assert.That(Told().Select(t => t.Group), Is.EqualTo(new[] { Workspace, Workspace }));
+    }
+
+    [Test]
     public void A_declined_or_withdrawn_invitation_reads_so_and_makes_nobody_a_member()
     {
         Open();

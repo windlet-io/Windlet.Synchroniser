@@ -131,6 +131,21 @@ public class WorkspaceHandedOverV1
     public DateTime HandedOverAt { get; set; }
 }
 
+/// <summary>The mail provider accepted the invitation's email for delivery.</summary>
+public class InvitationEmailedV1
+{
+    public string InvitationId { get; set; } = string.Empty;
+    public DateTime EmailedAt { get; set; }
+}
+
+/// <summary>The mail provider refused the invitation's email for good; Reason is its status only, never its text.</summary>
+public class InvitationEmailRejectedV1
+{
+    public string InvitationId { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public DateTime RejectedAt { get; set; }
+}
+
 /// <summary>The person wrote to support: one message on the account's thread.</summary>
 public class FeedbackSubmittedV1
 {

@@ -117,6 +117,9 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>Invitation: the member who invited (their own account id), and their email as their account gave it.</summary>
     public string? InvitedBy { get; set; }
     public string? InvitedByEmail { get; set; }
+    /// <summary>Invitation: when the mail provider took its email, or what it said refusing the address for good (its status only). Neither: not yet sent.</summary>
+    public DateTime? EmailedAt { get; set; }
+    public string? EmailError { get; set; }
 
     // ── Registration / AdminRegistration (platform partition, id = the registration id) ──
     /// <summary>The eight symbols the person types, normalised (upper case, no separator). Never a hash, never a key.</summary>
