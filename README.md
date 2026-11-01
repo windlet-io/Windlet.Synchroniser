@@ -170,8 +170,9 @@ index. Every search is filtered on `docType.keyword`, and on `partition.keyword`
 | get-orders (`phase`, `limit`), get-workloads | `docType` Order in the tenant's partition, `phase.keyword` (or not ended), newest `queuedAt` first |
 | get-usage | the tenant's orders (up to 10 000): those with a `startedAt` for the jobs and `spent` (to `endedAt`, or now while live; `outcome` lost = end inferred), and the live ones for `held` (what is left of `deadlineSeconds` at `pricePerSecond`, the whole deadline for one not started yet); the cap: the Account's `capAmount`/`capCurrency` when set, else the API's `SpendingCapAmount` and the menu's currency |
 | get-nodes | `docType` Node in the tenant's partition |
-| `TryGetCashAsync(tenant)`: get-cash | GET `_id` `{tenant}:cash`, `docType` Cash; no document is an account that never held any |
-| `TryGetCashFactAsync(tenant, type, ref)`: grant-cash's check of a grant id | GET `_id` `{tenant}:cash:{type}:{ref}`, `docType` CashFact |
+| `TryGetCashAsync(tenant)`: get-cash, and `cashCustomerRef` for start-top-up and open-payment-portal, never served | GET `_id` `{tenant}:cash`, `docType` Cash; no document is an account that never held any |
+| `TryGetCashFactAsync(tenant, type, ref)`: grant-cash's check of a grant id, refund-cash's of a purchase and of what came back | GET `_id` `{tenant}:cash:{type}:{ref}`, `docType` CashFact |
+| `TryGetCashTakenBackAsync(tenant, payment)`: refund-cash's sum of what left a payment | `docType` CashFact in the tenant's partition, `cashFactType.keyword` CashTakenBack, `cashPaymentRef.keyword` the payment |
 | `TryGetCashHistoryAsync(tenant, from, to, after, limit)`: get-cash-history | `docType` CashFact in the tenant's partition, newest `cashKey.keyword` first, below `after`, `applies` in the range |
 | get-node | the Node by `name.keyword` in the tenant's partition, then its workloads: `docType` Order, `nodeId.keyword` = the node's id, **across partitions** (the holder is the order's `partition`, shown opaque to another account) |
 | the onboarding claim (`POST /api/best/auth/node-onboarding`) | the Node by `name.keyword` in the fleet's partition (`FleetTenantId`): its `status`, `tokenHash` and `expiresAt`, then its `keyHash` once claimed |
