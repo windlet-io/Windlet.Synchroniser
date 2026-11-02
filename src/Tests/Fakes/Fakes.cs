@@ -48,6 +48,9 @@ public class FakePlatformStore : InMemoryStore<PlatformDoc>, IPlatformDataReader
     public int EmailSearches { get; private set; }
     public IReadOnlyList<PlatformDoc> MembersOf(string workspaceId) =>
         Docs.Where(kv => kv.Key.StartsWith(workspaceId.ToLowerInvariant() + "|") && kv.Value.DocType == DocTypes.Member).Select(kv => kv.Value).ToList();
+    public IReadOnlyList<PlatformDoc> PendingRepliesOf(string account) =>
+        Docs.Where(kv => kv.Key.StartsWith(account.ToLowerInvariant() + "|") && kv.Value.DocType == DocTypes.SupportReply && kv.Value.SupportEmail == "pending").Select(kv => kv.Value).ToList();
+
     public IReadOnlyList<PlatformDoc> PendingInvitationsOf(string workspaceId) =>
         OfType(DocTypes.Invitation).Where(d => d.WorkspaceId == workspaceId && d.Status == "pending").ToList();
     public IReadOnlyList<string> FindAccountsByEmail(string email)

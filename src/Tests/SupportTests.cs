@@ -174,6 +174,21 @@ public class SupportTests
     }
 
     [Test]
+    public async Task An_account_closed_ends_what_waited_for_its_email_and_leaves_what_was_sent()
+    {
+        await Answer("r-sent", T0, 1);
+        await Answer("r-waiting", T0.AddMinutes(1), 2);
+        var (emailed, emailedMeta) = Events.Of(new SupportReplyEmailedV1 { ReplyId = "r-sent" }, Tenant, Tenant, T0.AddMinutes(2));
+        _sut.ProcessEventAppeared(nameof(SupportReplyEmailedV1), emailed, emailedMeta);
+
+        var (data, meta) = Events.Of(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, Tenant, T0.AddDays(1));
+        _sut.ProcessEventAppeared(nameof(AccountClosedV1), data, meta);
+
+        Assert.That(_store["r-waiting", Tenant].SupportEmail, Is.EqualTo("closed"));
+        Assert.That(_store["r-sent", Tenant].SupportEmail, Is.EqualTo("sent"));
+    }
+
+    [Test]
     public async Task An_account_closed_stamps_its_thread_and_an_account_with_no_thread_makes_none()
     {
         await Write("f-1", T0, 100);

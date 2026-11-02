@@ -390,6 +390,11 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         if (!_dataReader.TryGet(SupportThreadId, account, out var thread) || thread.DocType != DocTypes.SupportThread) return;
         thread.ClosedAt = closedAt;
         Indexer.Index(thread, account);
+        foreach (var reply in _dataReader.PendingRepliesOf(account))
+        {
+            reply.SupportEmail = "closed";
+            Indexer.Index(reply, account);
+        }
     }
 
     /// <summary>What came of an answer's email: told to the administrators, who read it on the thread, and never on the account's own stream.</summary>

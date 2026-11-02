@@ -12,6 +12,9 @@ public interface IPlatformDataReader : IMultiTenantDataReader<PlatformDoc>
     /// <summary>A workspace's invitations still pending, the write buffer first.</summary>
     IReadOnlyList<PlatformDoc> PendingInvitationsOf(string workspaceId);
 
+    /// <summary>The answers of this account still waiting for their email.</summary>
+    IReadOnlyList<PlatformDoc> PendingRepliesOf(string account);
+
     /// <summary>The open accounts (their ids) holding this email, whatever its casing: who an invitation is for, told live only. Only the ids leave.</summary>
     IReadOnlyList<string> FindAccountsByEmail(string email);
 }

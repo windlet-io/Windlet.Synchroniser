@@ -61,6 +61,14 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
             d => d.DocType == DocTypes.Invitation && d.WorkspaceId == workspaceId && d.Status == "pending",
             MaxPeopleRead);
 
+    public IReadOnlyList<PlatformDoc> PendingRepliesOf(string account) =>
+        Find(account,
+            q => q.Bool(b => b.Must(
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.SupportReply)),
+                m => m.Term(t => t.Field("supportEmail.keyword").Value("pending")))),
+            d => d.DocType == DocTypes.SupportReply && d.SupportEmail == "pending",
+            MaxPeopleRead);
+
     /// <summary>
     /// Across every partition of the one index, past the write buffer, because no partition can be named before the email finds it.
     /// It decides no document, only who to nudge: an answer it cannot give leaves a page to read on its next open, never a failed event.
