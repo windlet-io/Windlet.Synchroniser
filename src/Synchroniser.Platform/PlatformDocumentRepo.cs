@@ -33,11 +33,12 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// as it stands: a replayed value an administrator later replaced would be served again until the replay reached the
     /// replacement. So does a workspace's Member, what the gates read: a replayed member who was later removed would be let in
     /// again, with the Membership and the Invitation that say the same. So does an account's Cash, which a rebuilt index would serve
-    /// as less than it holds until the replay reached its last fact.
+    /// as less than it holds until the replay reached its last fact. So does an answer, which market-pm reads to email: a rebuilt
+    /// index would serve one already emailed as waiting until the replay reached what came of its email.
     /// </summary>
     protected override bool HeldUntilLive(PlatformDoc doc) =>
         doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration
-            or DocTypes.PlatformSetting or DocTypes.TenantSetting or DocTypes.ModelKey or DocTypes.Member or DocTypes.Membership or DocTypes.Invitation or DocTypes.Cash;
+            or DocTypes.PlatformSetting or DocTypes.TenantSetting or DocTypes.ModelKey or DocTypes.Member or DocTypes.Membership or DocTypes.Invitation or DocTypes.Cash or DocTypes.SupportReply;
 
     /// <summary>
     /// A person removed and later back is in now, and the replayed removal must not put them out until the replay reaches their

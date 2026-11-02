@@ -395,6 +395,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             reply.SupportEmail = "closed";
             Indexer.Index(reply, account);
         }
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("SupportThreadClosed", new JsonObject { ["account"] = account }, account, closedAt, node: null, nodeOnly: false))]);
     }
 
     /// <summary>What came of an answer's email: told to the administrators, who read it on the thread, and never on the account's own stream.</summary>
