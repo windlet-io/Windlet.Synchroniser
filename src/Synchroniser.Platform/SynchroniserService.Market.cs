@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using KurrentDB.Client;
 using Microsoft.Extensions.Logging;
 using Windlet.Synchroniser.Core;
 using Windlet.Synchroniser.Platform.Model;
@@ -72,13 +73,19 @@ public partial class SynchroniserService
         Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV7), e.DiskBytes, e.Inputs ?? [], e.ImageBytes, e.Network, e.Network is null ? null : e.Sites ?? [], e.Port, e.Endpoint);
     }
 
+    private void HandleJobQueuedV8(JsonElement data, JsonElement metadata)
+    {
+        var e = data.ToEvent<Market.JobQueuedV8>();
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV8), e.DiskBytes, e.Inputs ?? [], e.ImageBytes, e.Network, e.Network is null ? null : e.Sites ?? [], e.Port, e.Endpoint, e.Land ? true : null);
+    }
+
     /// <summary>
     /// An order taken, on any version: the second adds the host memory floor its node must give it, the third its disk and inputs,
     /// the fourth its image's size from the platform's registry, which market-pm holds a node's image bound to, the sixth its network
     /// and the sites it may reach, which its node is told when it is placed, the seventh its port, which its node is told too, and the
-    /// address the gateway answers it at, which only its account is, once the job answers.
+    /// address the gateway answers it at, which only its account is, once the job answers, and the eighth that it lands, which its node is told too.
     /// </summary>
-    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null)
+    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null, bool? land = null)
     {
         var account = ctx.TenantId ?? Account(e.TenantId);
         if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
@@ -94,7 +101,7 @@ public partial class SynchroniserService
             Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
             ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind),
             DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs), ImageBytes = imageBytes,
-            Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites), Port = port, Endpoint = Text(endpoint)
+            Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites), Port = port, Endpoint = Text(endpoint), Land = land
         };
         Indexer.Index(doc, account);
         TellOrder(doc, eventName);
@@ -152,20 +159,27 @@ public partial class SynchroniserService
             return ("JobListening", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["port"] = e.Port, ["endpoint"] = doc.Endpoint }, at);
         }, toNode: false);
 
-    private void HandleLandingAskedV1(JsonElement data, JsonElement metadata) =>
-        FoldOrder<Market.LandingAskedV1>(data, metadata, (doc, e, ctx) =>
-        {
-            doc.Land = true;
-            return ("LandingAsked", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id }, At(e.AskedAt, ctx));
-        }, toNode: false);
-
-    /// <summary>A file of /land is stored: its account hears which, and its node's host hears nothing, as nothing of a result is theirs. It stands whatever the order's phase.</summary>
+    /// <summary>
+    /// A file of /land is stored: its account hears which and what the order has landed so far, and its node's host hears nothing, as nothing of
+    /// a result is theirs. It stands whatever the order's phase. The order keeps the store's position of the last file it added, so one delivered
+    /// again adds nothing, as a Cash document does.
+    /// </summary>
     private void HandleResultLandedV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.ResultLandedV1>(data, metadata, (doc, e, ctx) =>
         {
-            doc.LandedCount = (doc.LandedCount ?? 0) + 1;
-            doc.LandedBytes = (doc.LandedBytes ?? 0) + e.Bytes;
-            return ("ResultLanded", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["name"] = e.Name, ["bytes"] = e.Bytes, ["sha256"] = e.Sha256, ["key"] = $"landed/{doc.Id}/{e.Name}" }, At(e.LandedAt, ctx));
+            var position = Recorded;
+            if (position is not { } here || doc is not { LandedPosition: { } commit, LandedPreparePosition: { } prepare } || new Position((ulong)commit, (ulong)prepare) < here)
+            {
+                doc.LandedCount = (doc.LandedCount ?? 0) + 1;
+                doc.LandedBytes = (doc.LandedBytes ?? 0) + e.Bytes;
+                doc.LandedPosition = (long?)position?.CommitPosition ?? doc.LandedPosition;
+                doc.LandedPreparePosition = (long?)position?.PreparePosition ?? doc.LandedPreparePosition;
+            }
+            return ("ResultLanded", new JsonObject
+            {
+                ["job"] = doc.Id, ["order"] = doc.Id, ["name"] = e.Name, ["bytes"] = e.Bytes, ["sha256"] = e.Sha256, ["key"] = $"landed/{doc.Id}/{e.Name}",
+                ["landed_count"] = doc.LandedCount, ["landed_bytes"] = doc.LandedBytes
+            }, At(e.LandedAt, ctx));
         }, toNode: false);
 
     private void HandleJobStoppingV1(JsonElement data, JsonElement metadata) =>
@@ -461,6 +475,9 @@ public partial class SynchroniserService
         data.Remove("args");
         data.Remove("inputs");
         data.Remove("files");
+        data.Remove("name");
+        data.Remove("key");
+        data.Remove("sha256");
         data["account"] = order.TenantId;
         if (order.NodeId is { Length: > 0 } nodeId) data["node_id"] = nodeId;
         return data;

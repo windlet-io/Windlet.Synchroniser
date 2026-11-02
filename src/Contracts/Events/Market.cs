@@ -192,10 +192,17 @@ public class JobListeningV1
     public DateTime ListeningAt { get; set; }
 }
 
-/// <summary>The order asked that what its job moves into /land reaches the account's storage as it runs (spec#218).</summary>
-public class LandingAskedV1
+/// <summary>An order taken that asked that what its job moves into /land reaches the account's storage as it runs (spec#218), with a port and a network when it asked for those.</summary>
+public class JobQueuedV8 : JobQueuedV2
 {
-    public DateTime AskedAt { get; set; }
+    public long DiskBytes { get; set; }
+    public long? ImageBytes { get; set; }
+    public List<string>? Inputs { get; set; }
+    public string? Network { get; set; }
+    public List<string>? Sites { get; set; }
+    public int? Port { get; set; }
+    public string? Endpoint { get; set; }
+    public bool Land { get; set; }
 }
 
 /// <summary>One file the order's job moved into /land is stored on the account's storage (spec#218).</summary>

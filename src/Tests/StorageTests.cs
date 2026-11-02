@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using KurrentDB.Client;
 using Windlet.Synchroniser.Contracts.Events.Accounting;
 using Windlet.Synchroniser.Contracts.Events.Market;
 using Windlet.Synchroniser.Core;
@@ -126,11 +127,10 @@ public class StorageTests
     [Test]
     public void An_order_that_lands_tells_its_node_on_placement_and_its_account_alone_hears_each_file()
     {
-        Send(new JobQueuedV3
+        Send(new JobQueuedV8
         {
-            TenantId = Orderer, Size = "small", Image = "img", DiskBytes = 1000, MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.1, Currency = "EUR", QueuedAt = T0
+            TenantId = Orderer, Size = "small", Image = "img", DiskBytes = 1000, MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.1, Currency = "EUR", QueuedAt = T0, Land = true
         }, OrderId, Orderer);
-        Send(new LandingAskedV1 { AskedAt = T0 }, OrderId, Orderer);
         Assert.That(Order.Land, Is.True);
 
         Send(new JobPlacedV2 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", DiskBytes = 1000, PlacedAt = T0 }, OrderId, Orderer);
@@ -143,6 +143,38 @@ public class StorageTests
         Assert.That(told.Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Orderer }), "its account, and not its node's host");
         var data = told[0].Envelope["data"]!;
         Assert.That((data["name"]!.GetValue<string>(), data["key"]!.GetValue<string>()), Is.EqualTo(("clip-1.mp4", $"landed/{OrderId}/clip-1.mp4")));
+        var second = told[1].Envelope["data"]!;
+        Assert.That((second["landed_count"]!.GetValue<int>(), second["landed_bytes"]!.GetValue<long>()), Is.EqualTo((2, 15L)), "what the order has landed so far, so a page need read nothing");
+
+        var admin = _stream.Appended.Where(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == "ResultLanded").Select(a => a.Envelope["data"]!.AsObject()).ToList();
+        Assert.That(admin, Has.Count.EqualTo(2));
+        Assert.That(admin.SelectMany(d => d.Select(p => p.Key)).Intersect(["name", "key", "sha256"]), Is.Empty, "an administrator hears that a file landed, and nothing of which");
+    }
+
+    [Test]
+    public void A_file_delivered_again_adds_nothing_and_a_start_that_replays_the_order_counts_each_once()
+    {
+        void Queued() => Send(new JobQueuedV8
+        {
+            TenantId = Orderer, Size = "small", Image = "img", DiskBytes = 1000, MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.1, Currency = "EUR", QueuedAt = T0, Land = true
+        }, OrderId, Orderer);
+        void Landed(string name, ulong position)
+        {
+            var (data, meta) = Events.Of(new ResultLandedV1 { Name = name, Bytes = 10, Sha256 = "ab", LandedAt = T0 }, OrderId, Orderer, T0);
+            _sut.FoldAsync(nameof(ResultLandedV1), T0, data.GetRawText(), meta.GetRawText(), default, new Position(position, position)).GetAwaiter().GetResult();
+        }
+
+        Queued();
+        Landed("a.bin", 100);
+        Landed("b.bin", 200);
+        Landed("a.bin", 100);
+        Landed("b.bin", 200);
+        Assert.That((Order.LandedCount, Order.LandedBytes), Is.EqualTo(((int?)2, (long?)20)), "delivered again from its checkpoint");
+
+        Queued();
+        Landed("a.bin", 100);
+        Landed("b.bin", 200);
+        Assert.That((Order.LandedCount, Order.LandedBytes), Is.EqualTo(((int?)2, (long?)20)), "a start replays the order from its queued fact");
     }
 
     [Test]

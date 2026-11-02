@@ -249,6 +249,9 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>How many files of /land are stored, and their bytes; null until the first. The files are the account's objects under landed/&lt;order&gt;/.</summary>
     public int? LandedCount { get; set; }
     public long? LandedBytes { get; set; }
+    /// <summary>Order: the store's position of the last file it added, so one delivered again adds nothing.</summary>
+    public long? LandedPosition { get; set; }
+    public long? LandedPreparePosition { get; set; }
     /// <summary>When the order's job first answered on its port; null until it did.</summary>
     public DateTime? ListeningAt { get; set; }
     /// <summary>The inputs as the renter named them (a JSON array of strings) and the objects they expanded to (a JSON array of key and bytes), fixed at ingest.</summary>
