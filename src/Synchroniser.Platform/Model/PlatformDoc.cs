@@ -106,6 +106,8 @@ public class PlatformDoc : IPartitionedDocument
     public string? AddressLinesJson { get; set; }
     public string? Country { get; set; }
     public string? BillingEmail { get; set; }
+    public string? BillingPostalCode { get; set; }
+    public string? BillingState { get; set; }
     public DateTime? BillingSetAt { get; set; }
     /// <summary>Account, Administrator and Node: SHA-256 hex of the current key, the API's gate compares a presented key's hash with it. NEVER served. Null = no key.</summary>
     public string? KeyHash { get; set; }

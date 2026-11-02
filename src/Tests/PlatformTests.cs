@@ -133,11 +133,13 @@ public class PlatformTests
     {
         Onboard();
         Send(new BillingIdentitySetV1 { LegalName = "Jo Bloggs Trading", RegistrationNumber = "VAT1", AddressLines = ["2 Low Rd"], Country = "IE", BillingEmail = "jo@x.com", SetAt = T0.AddHours(1) }, Tenant);
+        Send(new BillingIdentitySetV1 { LegalName = "Jo Bloggs Trading", RegistrationNumber = "VAT1", AddressLines = ["2 Low Rd"], Country = "US", BillingEmail = "jo@x.com", PostalCode = "94105", State = "CA", SetAt = T0.AddHours(1).AddMinutes(30) }, Tenant);
+        Assert.That((Doc(Tenant).BillingPostalCode, Doc(Tenant).BillingState, Doc(Tenant).Country), Is.EqualTo(((string?)"94105", (string?)"CA", (string?)"US")));
         Send(new BillingIdentitySetV1 { LegalName = "Jo Bloggs Ltd", AddressLines = ["3 Mid Ln", "Cork"], Country = "IE", BillingEmail = "accounts@x.com", SetAt = T0.AddHours(2) }, Tenant);
 
         var account = Doc(Tenant);
-        Assert.That((account.LegalName, account.RegistrationNumber, account.AddressLinesJson, account.BillingEmail, account.BillingSetAt, account.Applies),
-            Is.EqualTo(((string?)"Jo Bloggs Ltd", (string?)null, (string?)Flat.Json(new List<string> { "3 Mid Ln", "Cork" }), (string?)"accounts@x.com", (DateTime?)T0.AddHours(2), T0.AddHours(2))),
+        Assert.That((account.LegalName, account.RegistrationNumber, account.AddressLinesJson, account.BillingEmail, account.BillingPostalCode, account.BillingState, account.BillingSetAt, account.Applies),
+            Is.EqualTo(((string?)"Jo Bloggs Ltd", (string?)null, (string?)Flat.Json(new List<string> { "3 Mid Ln", "Cork" }), (string?)"accounts@x.com", (string?)null, (string?)null, (DateTime?)T0.AddHours(2), T0.AddHours(2))),
             "the identity is whole: a number the new one does not carry is gone");
     }
 

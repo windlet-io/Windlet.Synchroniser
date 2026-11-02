@@ -76,7 +76,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(WorkspaceOnboardedV1), HandleWorkspaceOnboardedV1 },
         { nameof(BillingIdentitySetV1), (d, m) => FoldAccount<BillingIdentitySetV1>(d, m, (doc, e, _) =>
             {
-                SetBilling(doc, e.LegalName, e.RegistrationNumber, e.AddressLines, e.Country, e.BillingEmail);
+                SetBilling(doc, e.LegalName, e.RegistrationNumber, e.AddressLines, e.Country, e.BillingEmail, e.PostalCode, e.State);
                 doc.BillingSetAt = e.SetAt;
             }, (e, ctx) => At(e.SetAt, ctx)) },
         // The one agent key: a new one replaces the last, minted on the account page (no label) or claimed by an agent (its label).
@@ -225,13 +225,15 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         TellAccount(account, nameof(IndividualOnboardedV1), at);
     }
 
-    private static void SetBilling(PlatformDoc doc, string legalName, string? registrationNumber, List<string>? addressLines, string country, string billingEmail)
+    private static void SetBilling(PlatformDoc doc, string legalName, string? registrationNumber, List<string>? addressLines, string country, string billingEmail, string? postalCode, string? state)
     {
         doc.LegalName = legalName;
         doc.RegistrationNumber = Text(registrationNumber);
         doc.AddressLinesJson = Flat.Json(addressLines ?? []);
         doc.Country = country;
         doc.BillingEmail = billingEmail;
+        doc.BillingPostalCode = Text(postalCode);
+        doc.BillingState = Text(state);
     }
 
     /// <summary>A fact about an account folded onto its document. An account never onboarded is a gap, logged: never a document made from half a history.</summary>
