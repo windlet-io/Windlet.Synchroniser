@@ -187,7 +187,7 @@ public class PlatformDoc : IPartitionedDocument
     public string? ContextJson { get; set; }
     /// <summary>Feedback: what they did just before, a JSON list of text, oldest first.</summary>
     public string? TrailJson { get; set; }
-    /// <summary>SupportReply: pending | sent | refused, what came of its email. None on an answer from before answers were emailed.</summary>
+    /// <summary>SupportReply: pending | sent | refused | closed, what came of its email. None on an answer from before answers were emailed.</summary>
     public string? SupportEmail { get; set; }
 
     // ── SupportThread (account partition): Message and Page are the last message's, ClosedAt the account's ──

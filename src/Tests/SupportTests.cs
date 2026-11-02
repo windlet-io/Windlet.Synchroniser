@@ -186,7 +186,7 @@ public class SupportTests
 
         Assert.That(_store["r-waiting", Tenant].SupportEmail, Is.EqualTo("closed"));
         Assert.That(_store["r-sent", Tenant].SupportEmail, Is.EqualTo("sent"));
-        Assert.That(_stream.Appended.Count(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope.ToJsonString().Contains("SupportThreadClosed")), Is.EqualTo(1), "the administrators' list loses the thread, so they are told");
+        Assert.That(ToldClosed(), Is.Zero, "nobody waited: the thread was on no administrator's list");
     }
 
     [Test]
@@ -196,6 +196,7 @@ public class SupportTests
         var (data, meta) = Events.Of(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, Tenant, T0.AddDays(1));
         _sut.ProcessEventAppeared(nameof(AccountClosedV1), data, meta);
         Assert.That(Thread.ClosedAt, Is.EqualTo(T0.AddDays(1)));
+        Assert.That(ToldClosed(), Is.EqualTo(1), "the person waited: the administrators' list loses the thread, so they are told");
 
         _store.Remove(SynchroniserService.SupportThreadId, Tenant);
         _stream.Appended.Clear();
@@ -205,12 +206,15 @@ public class SupportTests
     }
 
     [Test]
-    public void An_answer_waits_for_the_head_so_a_rebuild_never_offers_an_email_already_sent()
+    public void An_answer_is_held_until_the_head_and_a_message_is_not()
     {
         var repo = new TestablePlatformRepo();
         Assert.That(repo.Holds(new PlatformDoc { Id = "r-1", DocType = DocTypes.SupportReply }), Is.True);
         Assert.That(repo.Holds(new PlatformDoc { Id = "f-1", DocType = DocTypes.Feedback }), Is.False);
     }
+
+    private int ToldClosed() =>
+        _stream.Appended.Count(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope.ToJsonString().Contains("SupportThreadClosed"));
 
     private sealed class TestablePlatformRepo() : PlatformDocumentRepo(new FakeElasticsearch().Client, "windlet-platform", 3_600_000, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
     {

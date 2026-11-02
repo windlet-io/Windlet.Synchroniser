@@ -388,6 +388,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     private void CloseThread(string account, DateTime closedAt)
     {
         if (!_dataReader.TryGet(SupportThreadId, account, out var thread) || thread.DocType != DocTypes.SupportThread) return;
+        var listed = thread.SupportWaitingSince is not null;
         thread.ClosedAt = closedAt;
         Indexer.Index(thread, account);
         foreach (var reply in _dataReader.PendingRepliesOf(account))
@@ -395,6 +396,9 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             reply.SupportEmail = "closed";
             Indexer.Index(reply, account);
         }
+        if (!listed) return;
+        // The list is read by a search, which lags a write by a refresh: make it searchable before the administrators are told to re-read.
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("SupportThreadClosed", new JsonObject { ["account"] = account }, account, closedAt, node: null, nodeOnly: false))]);
     }
 
