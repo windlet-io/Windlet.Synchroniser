@@ -448,6 +448,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         var e = data.ToEvent<ModelProviderKeyClearedV1>();
         var account = AccountOf(ctx);
         if (string.IsNullOrWhiteSpace(e.Provider)) { Logger.LogError("{Event} names no provider: not projected", nameof(ModelProviderKeyClearedV1)); return; }
+        if (!Load(account, account, DocTypes.Account, nameof(ModelProviderKeyClearedV1), out _)) return;
+        if (!_dataReader.TryGet(ModelKeyId(e.Provider), account, out _)) return;
         Indexer.Remove(ModelKeyId(e.Provider), account);
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         TellAccount(account, nameof(ModelProviderKeyClearedV1), At(e.ClearedAt, ctx));

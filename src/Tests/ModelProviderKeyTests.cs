@@ -67,6 +67,21 @@ public class ModelProviderKeyTests
     }
 
     [Test]
+    public void Clearing_what_it_does_not_hold_or_on_an_account_never_declared_tells_nobody()
+    {
+        void Clear(string account)
+        {
+            var (data, meta) = Events.Of(new ModelProviderKeyClearedV1 { Provider = "openai", ClearedAt = T0.AddMinutes(1) }, account, account, T0.AddMinutes(1));
+            _sut.ProcessEventAppeared(nameof(ModelProviderKeyClearedV1), data, meta);
+        }
+
+        Clear(Tenant);
+        Clear("b8a1eb85-5c30-49b4-a240-98856a5c56c7");
+
+        Assert.That(_hub.Told, Is.Empty);
+    }
+
+    [Test]
     public void A_closed_account_keeps_no_key_in_the_read_model()
     {
         Set(T0);

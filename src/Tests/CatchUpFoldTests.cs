@@ -439,6 +439,62 @@ public class CatchUpFoldTests(Store store)
     }
 
     [Test]
+    public void A_start_that_replays_a_cleared_model_key_over_the_last_index_never_takes_out_the_key_set_after_it()
+    {
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, T0),
+            (new ModelProviderKeySetV1 { Provider = "openai", KeyCiphertext = "first", KeyHint = "1111", SetAt = T0.AddMinutes(1) }, T0.AddMinutes(1)),
+            (new ModelProviderKeyClearedV1 { Provider = "openai", ClearedAt = T0.AddMinutes(2) }, T0.AddMinutes(2)),
+            (new ModelProviderKeySetV1 { Provider = "openai", KeyCiphertext = "second", KeyHint = "2222", SetAt = T0.AddMinutes(3) }, T0.AddMinutes(3)),
+        };
+        var id = SynchroniserService.ModelKeyId("openai");
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, Tenant, Tenant, at);
+
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, at) in history)
+            {
+                again.Send(evt, Tenant, Tenant, at);
+                again.Repo.FlushAllTenants();
+                Assert.That(Stored(id)?.ModelKeyHint, Is.EqualTo("2222"), $"after {evt.GetType().Name} the person still holds the key they set last");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Stored(id)?.ModelKeyHint, Is.EqualTo("2222"));
+    }
+
+    [Test]
+    public void A_replayed_clear_of_a_model_key_that_stayed_cleared_takes_it_out_at_the_hand_over()
+    {
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, T0),
+            (new ModelProviderKeySetV1 { Provider = "openai", KeyCiphertext = "first", KeyHint = "1111", SetAt = T0.AddMinutes(1) }, T0.AddMinutes(1)),
+        };
+        var id = SynchroniserService.ModelKeyId("openai");
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, Tenant, Tenant, at);
+
+        using var again = Projection(live: false);
+        foreach (var (evt, at) in history)
+            again.Send(evt, Tenant, Tenant, at);
+        again.Send(new ModelProviderKeyClearedV1 { Provider = "openai", ClearedAt = T0.AddMinutes(2) }, Tenant, Tenant, T0.AddMinutes(2));
+        again.Repo.FlushAllTenants();
+        Assert.That(Stored(id), Is.Not.Null, "what waits for the head stays in the buffer");
+
+        again.Repo.WithNoDelay();
+        Assert.That(Stored(id), Is.Null);
+    }
+
+    [Test]
     public void A_replayed_removal_of_a_member_who_stayed_out_takes_them_out_at_the_hand_over()
     {
         const string invitation = "a1b2c3d4-0000-4000-8000-000000000001";
