@@ -171,6 +171,27 @@ public class JobQueuedV6 : JobQueuedV2
     public List<string>? Sites { get; set; }
 }
 
+/// <summary>An order taken with a port and the address the gateway answers it at, as the edge wrote it (spec#211), with a network when it also asks for one; it always has a disk.</summary>
+public class JobQueuedV7 : JobQueuedV2
+{
+    public long DiskBytes { get; set; }
+    public long? ImageBytes { get; set; }
+    public List<string>? Inputs { get; set; }
+    public string? Network { get; set; }
+    public List<string>? Sites { get; set; }
+    public int Port { get; set; }
+    public string Endpoint { get; set; } = string.Empty;
+}
+
+/// <summary>The order's job first answered on its port, as its node told, once (spec#211).</summary>
+public class JobListeningV1
+{
+    public string NodeId { get; set; } = string.Empty;
+    public string FactId { get; set; } = string.Empty;
+    public int Port { get; set; }
+    public DateTime ListeningAt { get; set; }
+}
+
 /// <summary>The market placed the order, with the disk the order keeps on the node.</summary>
 public class JobPlacedV2 : JobPlacedV1
 {

@@ -101,6 +101,44 @@ public class StorageTests
     }
 
     [Test]
+    public void An_order_taken_with_a_port_tells_its_node_the_port_and_never_the_address_and_its_account_the_address_once_it_answers()
+    {
+        Send(new JobQueuedV7
+        {
+            TenantId = Orderer, Size = "gpu-24g", Image = "ollama/ollama:0.5", MemoryBytes = 25769803776, ComputeApi = "cuda", PricePerSecond = 0.0004,
+            Currency = "EUR", QueuedAt = T0, DiskBytes = 1000, Port = 11434, Endpoint = "https://order.run.synion.io"
+        }, OrderId, Orderer);
+        Assert.That((Order.Port, Order.Endpoint, Order.Network, Order.SitesJson, Order.ListeningAt), Is.EqualTo(((int?)11434, "https://order.run.synion.io", (string?)null, (string?)null, (DateTime?)null)));
+
+        Send(new JobPlacedV2 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", DiskBytes = 1000, PlacedAt = T0 }, OrderId, Orderer);
+        Assert.That(Told("JobPlaced").Select(t => t.Envelope["data"]!["port"]!.GetValue<int>()), Has.All.EqualTo(11434));
+        Assert.That(Told("JobPlaced").Select(t => t.Envelope.ToJsonString()), Has.None.Contain("run.synion.io"), "the host of a node has no use for the address");
+        Fact("JobStarted", "f-start", seconds: 10);
+
+        Send(new JobListeningV1 { NodeId = NodeId, FactId = "f-listening", Port = 11434, ListeningAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Assert.That(Order.ListeningAt, Is.EqualTo(T0.AddSeconds(30)));
+        var told = Told("JobListening");
+        Assert.That(told.Select(t => t.TenantId), Is.EqualTo(new[] { Orderer }), "its account, and not its node's host");
+        var data = told.Single().Envelope["data"]!;
+        Assert.That((data["order"]!.GetValue<string>(), data["port"]!.GetValue<int>(), data["endpoint"]!.GetValue<string>()), Is.EqualTo((OrderId, 11434, "https://order.run.synion.io")));
+    }
+
+    [Test]
+    public void A_job_that_answers_after_its_order_ended_is_late_and_nobody_is_told()
+    {
+        Send(new JobQueuedV7
+        {
+            TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0, DiskBytes = 1000, Port = 8080, Endpoint = "https://order.run.synion.io"
+        }, OrderId, Orderer);
+        Send(new JobPlacedV2 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", DiskBytes = 1000, PlacedAt = T0 }, OrderId, Orderer);
+        Fact("JobStarted", "f-start", seconds: 10);
+        Fact("JobFinished", "f-end", seconds: 20);
+
+        Send(new JobListeningV1 { NodeId = NodeId, FactId = "f-listening", Port = 8080, ListeningAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Assert.That((Order.ListeningAt, Told("JobListening").Count), Is.EqualTo(((DateTime?)null, 0)));
+    }
+
+    [Test]
     public void An_order_taken_with_no_network_tells_its_node_none()
     {
         Send(new JobQueuedV3

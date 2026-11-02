@@ -66,12 +66,19 @@ public partial class SynchroniserService
         Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV6), e.DiskBytes, e.Inputs ?? [], e.ImageBytes, e.Network, e.Sites ?? []);
     }
 
+    private void HandleJobQueuedV7(JsonElement data, JsonElement metadata)
+    {
+        var e = data.ToEvent<Market.JobQueuedV7>();
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV7), e.DiskBytes, e.Inputs ?? [], e.ImageBytes, e.Network, e.Network is null ? null : e.Sites ?? [], e.Port, e.Endpoint);
+    }
+
     /// <summary>
     /// An order taken, on any version: the second adds the host memory floor its node must give it, the third its disk and inputs,
     /// the fourth its image's size from the platform's registry, which market-pm holds a node's image bound to, the sixth its network
-    /// and the sites it may reach, which its node is told when it is placed.
+    /// and the sites it may reach, which its node is told when it is placed, the seventh its port, which its node is told too, and the
+    /// address the gateway answers it at, which only its account is, once the job answers.
     /// </summary>
-    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null)
+    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null)
     {
         var account = ctx.TenantId ?? Account(e.TenantId);
         if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
@@ -87,7 +94,7 @@ public partial class SynchroniserService
             Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
             ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind),
             DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs), ImageBytes = imageBytes,
-            Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites)
+            Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites), Port = port, Endpoint = Text(endpoint)
         };
         Indexer.Index(doc, account);
         TellOrder(doc, eventName);
@@ -127,8 +134,22 @@ public partial class SynchroniserService
         if (doc.DiskBytes is { } disk) placed["disk_bytes"] = disk;
         if (doc.Network is { } network) placed["network"] = network;
         if (doc.SitesJson is { } sites) placed["sites"] = JsonNode.Parse(sites);
+        if (doc.Port is { } port) placed["port"] = port;
         return ("JobPlaced", placed, at);
     }
+
+    /// <summary>
+    /// The order's job answers on its port: its account is told the address, with its key the one way in, and its node hears nothing, since
+    /// it told this itself. Once ended, the fact is late and the order no longer listens, so it stays silent.
+    /// </summary>
+    private void HandleJobListeningV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.JobListeningV1>(data, metadata, (doc, e, ctx) =>
+        {
+            if (doc.Phase == OrderPhases.Ended) return null;
+            var at = At(e.ListeningAt, ctx);
+            doc.ListeningAt = at;
+            return ("JobListening", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["port"] = e.Port, ["endpoint"] = doc.Endpoint }, at);
+        }, toNode: false);
 
     private void HandleJobStoppingV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.JobStoppingV1>(data, metadata, (doc, e, ctx) =>

@@ -240,6 +240,12 @@ public class PlatformDoc : IPartitionedDocument
     public string? Network { get; set; }
     /// <summary>The sites the order may reach, as the edge read them when it was taken, a JSON array; null without a network.</summary>
     public string? SitesJson { get; set; }
+    /// <summary>The one port the order's job answers on (null when it answers on none): the node it is placed on must offer ports.</summary>
+    public int? Port { get; set; }
+    /// <summary>The address the gateway answers the order at, as the edge wrote it; null without a port.</summary>
+    public string? Endpoint { get; set; }
+    /// <summary>When the order's job first answered on its port; null until it did.</summary>
+    public DateTime? ListeningAt { get; set; }
     /// <summary>The inputs as the renter named them (a JSON array of strings) and the objects they expanded to (a JSON array of key and bytes), fixed at ingest.</summary>
     public string? InputsJson { get; set; }
     public string? ResolvedInputsJson { get; set; }
