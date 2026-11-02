@@ -43,6 +43,11 @@ public static class DocTypes
     /// ManagingAccount stream. A setting never set has no document.
     /// </summary>
     public const string TenantSetting = "TenantSetting";
+    /// <summary>
+    /// An account's own key for a model provider: id = <c>model-key:</c> and the provider, also in Name, in the account's partition,
+    /// folded from ManagingAccount. Only the edge reads it, and it serves the hint alone; no key held has no document.
+    /// </summary>
+    public const string ModelKey = "ModelKey";
     /// <summary>An account's cash (spec#203): id = <c>cash</c>, in its partition, folded from Windlet.Accounting's Funding stream. An account that never held any has no document.</summary>
     public const string Cash = "Cash";
     /// <summary>One fact of an account's cash (get-cash-history): id = <c>cash:</c>, its type and what it is for, in the account's partition.</summary>
@@ -162,6 +167,12 @@ public class PlatformDoc : IPartitionedDocument
     // ── PlatformSetting (platform partition, id = the setting's name, also in Name); TenantSetting (the account's, id = setting:<name>) ──
     /// <summary>The setting's value as text, as it was set; Applies is when, SenderId and SenderKind who.</summary>
     public string? SettingValue { get; set; }
+
+    // ── ModelKey (account partition, id = model-key:<provider>, the provider also in Name) ──
+    /// <summary>The key, encrypted by Windlet.Accounting; never told on any feed.</summary>
+    public string? ModelKeyCiphertext { get; set; }
+    /// <summary>The key's last four characters, what the account page shows.</summary>
+    public string? ModelKeyHint { get; set; }
 
     // ── Feedback / SupportReply (account partition, id = the message id) ──
     public string? Message { get; set; }

@@ -101,6 +101,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 doc.KeyHash = null;
                 doc.KeyLabel = null;
                 doc.KeyCreatedAt = null;
+                Indexer.Remove(ModelKeyId(OpenAi), doc.Id);
             }, (e, ctx) => At(e.ClosedAt, ctx)) },
         { nameof(ObjectStoredV1), HandleObjectStoredV1 },
         { nameof(ObjectDeletedV1), HandleObjectDeletedV1 },
@@ -150,6 +151,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         // ── ConfiguringPlatform (Windlet.Accounting): the platform's settings, one document each in the platform's partition ──
         { nameof(PlatformSettingSetV1), HandlePlatformSettingSetV1 },
         { nameof(TenantSettingSetV1), HandleTenantSettingSetV1 },
+        { nameof(ModelProviderKeySetV1), HandleModelProviderKeySetV1 },
+        { nameof(ModelProviderKeyClearedV1), HandleModelProviderKeyClearedV1 },
         // ── Funding (Windlet.Accounting): an account's cash, SynchroniserService.Funding.cs ──
         { nameof(CashGrantedV1), (d, m) => HandleCashGrantedV1(d, m) },
         { nameof(CashBoughtV1), (d, m) => HandleCashBoughtV1(d, m) },
@@ -412,6 +415,43 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     /// the fold then refuses the setting rather than write over the message.
     /// </summary>
     public static string TenantSettingId(string name) => "setting:" + name;
+
+    private const string OpenAi = "openai";
+
+    /// <summary>The document of an account's own key for a model provider, in the account's partition.</summary>
+    public static string ModelKeyId(string provider) => "model-key:" + provider;
+
+    /// <summary>
+    /// An account's own key for a model provider, one document per provider in the account's partition, searchable before the account
+    /// is told. The ciphertext stays in that document: the account is told the event's name and when, as for any change.
+    /// </summary>
+    private void HandleModelProviderKeySetV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<ModelProviderKeySetV1>();
+        var account = AccountOf(ctx);
+        if (string.IsNullOrWhiteSpace(e.Provider) || string.IsNullOrWhiteSpace(e.KeyCiphertext)) { Logger.LogError("{Event} names no provider or holds no key: not projected", nameof(ModelProviderKeySetV1)); return; }
+        if (!Load(account, account, DocTypes.Account, nameof(ModelProviderKeySetV1), out _)) return;
+        var at = At(e.SetAt, ctx);
+        Indexer.Index(new PlatformDoc
+        {
+            Id = ModelKeyId(e.Provider), DocType = DocTypes.ModelKey, CorrelationId = ctx.CorrelationId, TenantId = account, Name = e.Provider,
+            ModelKeyCiphertext = e.KeyCiphertext, ModelKeyHint = e.KeyHint, SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, Applies = at
+        }, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        TellAccount(account, nameof(ModelProviderKeySetV1), at);
+    }
+
+    private void HandleModelProviderKeyClearedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<ModelProviderKeyClearedV1>();
+        var account = AccountOf(ctx);
+        if (string.IsNullOrWhiteSpace(e.Provider)) { Logger.LogError("{Event} names no provider: not projected", nameof(ModelProviderKeyClearedV1)); return; }
+        Indexer.Remove(ModelKeyId(e.Provider), account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        TellAccount(account, nameof(ModelProviderKeyClearedV1), At(e.ClearedAt, ctx));
+    }
 
     /// <summary>
     /// One of the account's own settings (spec#148 decision 9), one document per setting in the account's partition, searchable

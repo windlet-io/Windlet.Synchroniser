@@ -309,6 +309,22 @@ public class TenantSettingSetV1
     public DateTime SetAt { get; set; }
 }
 
+/// <summary>The account holds its own key for a model provider from here (ManagingAccount, the account's stream): encrypted, with its last four characters.</summary>
+public class ModelProviderKeySetV1
+{
+    public string Provider { get; set; } = string.Empty;
+    public string KeyCiphertext { get; set; } = string.Empty;
+    public string KeyHint { get; set; } = string.Empty;
+    public DateTime SetAt { get; set; }
+}
+
+/// <summary>The account's own key for a model provider is dropped.</summary>
+public class ModelProviderKeyClearedV1
+{
+    public string Provider { get; set; } = string.Empty;
+    public DateTime ClearedAt { get; set; }
+}
+
 /// <summary>An object of the account's storage is stored: its key, its size, and what it replaced.</summary>
 public class ObjectStoredV1
 {

@@ -37,7 +37,7 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// </summary>
     protected override bool HeldUntilLive(PlatformDoc doc) =>
         doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration
-            or DocTypes.PlatformSetting or DocTypes.TenantSetting or DocTypes.Member or DocTypes.Membership or DocTypes.Invitation or DocTypes.Cash;
+            or DocTypes.PlatformSetting or DocTypes.TenantSetting or DocTypes.ModelKey or DocTypes.Member or DocTypes.Membership or DocTypes.Invitation or DocTypes.Cash;
 
     /// <summary>
     /// A person removed and later back is in now, and the replayed removal must not put them out until the replay reaches their
