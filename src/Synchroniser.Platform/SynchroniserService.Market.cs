@@ -135,6 +135,7 @@ public partial class SynchroniserService
         if (doc.Network is { } network) placed["network"] = network;
         if (doc.SitesJson is { } sites) placed["sites"] = JsonNode.Parse(sites);
         if (doc.Port is { } port) placed["port"] = port;
+        if (doc.Land == true) placed["land"] = true;
         return ("JobPlaced", placed, at);
     }
 
@@ -149,6 +150,22 @@ public partial class SynchroniserService
             var at = At(e.ListeningAt, ctx);
             doc.ListeningAt = at;
             return ("JobListening", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["port"] = e.Port, ["endpoint"] = doc.Endpoint }, at);
+        }, toNode: false);
+
+    private void HandleLandingAskedV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.LandingAskedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            doc.Land = true;
+            return ("LandingAsked", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id }, At(e.AskedAt, ctx));
+        }, toNode: false);
+
+    /// <summary>A file of /land is stored: its account hears which, and its node's host hears nothing, as nothing of a result is theirs. It stands whatever the order's phase.</summary>
+    private void HandleResultLandedV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.ResultLandedV1>(data, metadata, (doc, e, ctx) =>
+        {
+            doc.LandedCount = (doc.LandedCount ?? 0) + 1;
+            doc.LandedBytes = (doc.LandedBytes ?? 0) + e.Bytes;
+            return ("ResultLanded", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["name"] = e.Name, ["bytes"] = e.Bytes, ["sha256"] = e.Sha256, ["key"] = $"landed/{doc.Id}/{e.Name}" }, At(e.LandedAt, ctx));
         }, toNode: false);
 
     private void HandleJobStoppingV1(JsonElement data, JsonElement metadata) =>

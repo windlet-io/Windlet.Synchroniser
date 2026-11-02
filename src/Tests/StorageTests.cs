@@ -124,6 +124,40 @@ public class StorageTests
     }
 
     [Test]
+    public void An_order_that_lands_tells_its_node_on_placement_and_its_account_alone_hears_each_file()
+    {
+        Send(new JobQueuedV3
+        {
+            TenantId = Orderer, Size = "small", Image = "img", DiskBytes = 1000, MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.1, Currency = "EUR", QueuedAt = T0
+        }, OrderId, Orderer);
+        Send(new LandingAskedV1 { AskedAt = T0 }, OrderId, Orderer);
+        Assert.That(Order.Land, Is.True);
+
+        Send(new JobPlacedV2 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", DiskBytes = 1000, PlacedAt = T0 }, OrderId, Orderer);
+        Assert.That(Told("JobPlaced").Select(t => t.Envelope["data"]!["land"]!.GetValue<bool>()), Has.All.True);
+
+        Send(new ResultLandedV1 { Name = "clip-1.mp4", Bytes = 10, Sha256 = "ab", LandedAt = T0.AddSeconds(5) }, OrderId, Orderer, T0.AddSeconds(5));
+        Send(new ResultLandedV1 { Name = "clip-2.mp4", Bytes = 5, Sha256 = "cd", LandedAt = T0.AddSeconds(6) }, OrderId, Orderer, T0.AddSeconds(6));
+        Assert.That((Order.LandedCount, Order.LandedBytes), Is.EqualTo(((int?)2, (long?)15)));
+        var told = Told("ResultLanded");
+        Assert.That(told.Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Orderer }), "its account, and not its node's host");
+        var data = told[0].Envelope["data"]!;
+        Assert.That((data["name"]!.GetValue<string>(), data["key"]!.GetValue<string>()), Is.EqualTo(("clip-1.mp4", $"landed/{OrderId}/clip-1.mp4")));
+    }
+
+    [Test]
+    public void An_order_that_did_not_ask_tells_its_node_nothing_of_landing()
+    {
+        Send(new JobQueuedV3
+        {
+            TenantId = Orderer, Size = "small", Image = "img", DiskBytes = 1000, MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.1, Currency = "EUR", QueuedAt = T0
+        }, OrderId, Orderer);
+        Send(new JobPlacedV2 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", DiskBytes = 1000, PlacedAt = T0 }, OrderId, Orderer);
+
+        Assert.That(Told("JobPlaced").Select(t => t.Envelope["data"]!["land"]), Has.All.Null);
+    }
+
+    [Test]
     public void A_job_that_answers_after_its_order_ended_is_late_and_nobody_is_told()
     {
         Send(new JobQueuedV7

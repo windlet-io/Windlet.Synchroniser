@@ -244,6 +244,11 @@ public class PlatformDoc : IPartitionedDocument
     public int? Port { get; set; }
     /// <summary>The address the gateway answers the order at, as the edge wrote it; null without a port.</summary>
     public string? Endpoint { get; set; }
+    /// <summary>Whether what the order's job moves into /land reaches the account's storage as it runs: the node it is placed on must offer it. Null when it did not ask.</summary>
+    public bool? Land { get; set; }
+    /// <summary>How many files of /land are stored, and their bytes; null until the first. The files are the account's objects under landed/&lt;order&gt;/.</summary>
+    public int? LandedCount { get; set; }
+    public long? LandedBytes { get; set; }
     /// <summary>When the order's job first answered on its port; null until it did.</summary>
     public DateTime? ListeningAt { get; set; }
     /// <summary>The inputs as the renter named them (a JSON array of strings) and the objects they expanded to (a JSON array of key and bytes), fixed at ingest.</summary>

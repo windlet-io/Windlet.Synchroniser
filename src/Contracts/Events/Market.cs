@@ -192,6 +192,21 @@ public class JobListeningV1
     public DateTime ListeningAt { get; set; }
 }
 
+/// <summary>The order asked that what its job moves into /land reaches the account's storage as it runs (spec#218).</summary>
+public class LandingAskedV1
+{
+    public DateTime AskedAt { get; set; }
+}
+
+/// <summary>One file the order's job moved into /land is stored on the account's storage (spec#218).</summary>
+public class ResultLandedV1
+{
+    public string Name { get; set; } = string.Empty;
+    public long Bytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public DateTime LandedAt { get; set; }
+}
+
 /// <summary>The market placed the order, with the disk the order keeps on the node.</summary>
 public class JobPlacedV2 : JobPlacedV1
 {
