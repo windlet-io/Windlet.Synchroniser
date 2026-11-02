@@ -375,8 +375,11 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         var ctx = EventContext.From(metadata);
         if (!Load(ctx.CorrelationId, PlatformTenantId, DocTypes.Administrator, nameof(AdminKeyRevokedV1), out var doc)) return;
         var e = data.ToEvent<AdminKeyRevokedV1>();
-        doc.KeyHash = null; doc.KeyLabel = string.Empty; doc.KeyCreatedAt = null; doc.Applies = At(e.RevokedAt, ctx);
+        var at = At(e.RevokedAt, ctx);
+        doc.KeyHash = null; doc.KeyLabel = string.Empty; doc.KeyCreatedAt = null; doc.Applies = at;
         Indexer.Index(doc, PlatformTenantId);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(PlatformTenantId);
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("AdminKeyRevoked", new JsonObject { ["admin"] = ctx.CorrelationId }, ctx.CorrelationId, at, node: null, nodeOnly: false))]);
     }
 
     /// <summary>

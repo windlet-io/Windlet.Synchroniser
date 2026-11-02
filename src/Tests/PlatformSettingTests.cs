@@ -73,6 +73,30 @@ public class PlatformSettingTests
     }
 
     [Test]
+    public void The_admin_feed_is_told_a_revoked_admin_key_once_it_is_searchable_and_no_hash_goes_with_it()
+    {
+        _store.Index(new PlatformDoc { Id = Admin, DocType = DocTypes.Administrator, AdminId = Admin, KeyHash = new string('c', 64) }, Platform);
+        _store.MadeSearchable.Clear();
+        var searchableWhenTold = new List<string[]>();
+        _stream.OnAppend = (_, _) => searchableWhenTold.Add(_store.MadeSearchable.ToArray());
+
+        var (data, meta) = Events.Of(new AdminKeyRevokedV1 { RevokedAt = T0 }, Admin, null, T0);
+        _sut.ProcessEventAppeared(nameof(AdminKeyRevokedV1), data, meta);
+
+        var told = _stream.Appended.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store[Admin, Platform].KeyHash, Is.Null);
+            Assert.That(told.TenantId, Is.EqualTo(SynchroniserService.AdminFeed));
+            Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AdminKeyRevoked"));
+            Assert.That(told.Envelope["correlationid"]!.GetValue<string>(), Is.EqualTo(Admin));
+            Assert.That(told.Envelope["data"]!.ToJsonString(), Is.EqualTo($$"""{"admin":"{{Admin}}"}"""));
+            Assert.That(searchableWhenTold.Single(), Does.Contain(Platform), "searchable before the feed hears it");
+            Assert.That(_hub.Told, Is.Empty, "no account's pages hear an administrator's key");
+        });
+    }
+
+    [Test]
     public void A_setting_that_names_another_document_of_the_platforms_partition_is_not_written_over_it()
     {
         _store.Index(new PlatformDoc { Id = "admin-1", DocType = DocTypes.Administrator, AdminId = "admin-1" }, Platform);
