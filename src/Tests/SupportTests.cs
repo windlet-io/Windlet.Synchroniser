@@ -79,11 +79,13 @@ public class SupportTests
         });
 
         await Answer("r-1", T0.AddMinutes(2), 300);
+        Assert.That(Thread.SupportWaitingKey, Is.Null, "off the inbox");
         Assert.That((Thread.SupportLastAuthor, Thread.SupportWaitingSince, Thread.SupportMessages, Thread.SupportUnanswered, Thread.Page),
             Is.EqualTo(((string?)"support", (DateTime?)null, (int?)3, (int?)0, (string?)null)));
 
         await Write("f-3", T0.AddMinutes(3), 400);
         Assert.That((Thread.SupportWaitingSince, Thread.SupportUnanswered), Is.EqualTo(((DateTime?)T0.AddMinutes(3), (int?)1)), "the wait starts again at the new message");
+        Assert.That(Thread.SupportWaitingKey, Is.EqualTo(SynchroniserService.CashKey(T0.AddMinutes(3), Tenant)));
     }
 
     [Test]

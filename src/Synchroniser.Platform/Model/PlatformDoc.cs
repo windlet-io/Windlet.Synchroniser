@@ -196,6 +196,8 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? SupportLastMessageAt { get; set; }
     /// <summary>When the oldest message still unanswered was written; none while no one waits.</summary>
     public DateTime? SupportWaitingSince { get; set; }
+    /// <summary>What the inbox sorts by, text as a cash fact's key is: an index keeps the mapping it was created with, so a date field added since is no date there.</summary>
+    public string? SupportWaitingKey { get; set; }
     public int? SupportMessages { get; set; }
     public int? SupportUnanswered { get; set; }
     /// <summary>The store position of the last message counted (commit and prepare), so a replay over the last start's index does not count it again.</summary>

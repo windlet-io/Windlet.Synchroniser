@@ -378,6 +378,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         thread.SupportMessages = (thread.SupportMessages ?? 0) + 1;
         thread.SupportUnanswered = author == "user" ? (thread.SupportUnanswered ?? 0) + 1 : 0;
         thread.SupportWaitingSince = author == "user" ? thread.SupportWaitingSince ?? ctx.Applies : null;
+        thread.SupportWaitingKey = thread.SupportWaitingSince is { } waiting ? CashKey(waiting, account) : null;
         thread.SupportPosition = (long?)Recorded?.CommitPosition ?? thread.SupportPosition;
         thread.SupportPreparePosition = (long?)Recorded?.PreparePosition ?? thread.SupportPreparePosition;
         Indexer.Index(thread, account);
