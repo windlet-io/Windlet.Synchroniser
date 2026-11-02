@@ -304,7 +304,7 @@ public partial class SynchroniserService
                     End(doc, OrderOutcomes.Stopped, Text(factData, "reason") ?? "stopped by its client", at);
                     break;
             }
-        ExpectOutput(doc, wasEnded);
+        ExpectOutput(doc, wasEnded, factData?["output_follows"] is JsonValue follows && follows.TryGetValue<bool>(out var says) && says);
         doc.Applies = at;
         Indexer.Index(doc, account);
         TellOrder(doc, nameof(Market.NodeFactReportedV1));
@@ -341,9 +341,9 @@ public partial class SynchroniserService
         TellAccountStream(doc, type, told, at, toNode);
     }
 
-    private static void ExpectOutput(PlatformDoc doc, bool wasEnded)
+    private static void ExpectOutput(PlatformDoc doc, bool wasEnded, bool followsAFailure = false)
     {
-        if (!wasEnded && doc.Phase == OrderPhases.Ended && doc.StartedAt is not null && doc.DiskBytes is not null && doc.Outcome is OrderOutcomes.Finished or OrderOutcomes.Stopped)
+        if (!wasEnded && doc.Phase == OrderPhases.Ended && doc.StartedAt is not null && doc.DiskBytes is not null && (doc.Outcome is OrderOutcomes.Finished or OrderOutcomes.Stopped || followsAFailure))
             doc.OutputState = OutputStates.Pending;
     }
 

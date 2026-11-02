@@ -267,6 +267,23 @@ public class StorageTests
     }
 
     [Test]
+    public void A_failure_leaves_an_output_pending_only_when_the_node_says_it_follows()
+    {
+        Queue(inputs: ["data/"]);
+        Place();
+        Fact("JobStarted", "f-start", seconds: 10);
+        Fact("JobFailed", "f-end", new JsonObject { ["job"] = "job-7", ["reason"] = "the container engine says its container failed", ["output_follows"] = true }, seconds: 20);
+        Assert.That((Order.Outcome, Order.OutputState), Is.EqualTo(("failed", "pending")));
+    }
+
+    [Test]
+    public void A_failure_that_says_nothing_of_its_output_leaves_none_pending()
+    {
+        Run("JobFailed");
+        Assert.That((Order.Outcome, Order.OutputState), Is.EqualTo(("failed", (string?)null)));
+    }
+
+    [Test]
     public void An_output_is_pending_from_the_end_of_a_run_that_started_and_stored_with_its_listing_and_the_rest_of_it_in_the_document()
     {
         Run();
