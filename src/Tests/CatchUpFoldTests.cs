@@ -338,7 +338,7 @@ public class CatchUpFoldTests(Store store)
         using (var previous = Projection(live: true))
             History(previous, closeTheAccount);
         var before = Snapshot();
-        Assert.That(before.Keys, Is.EquivalentTo(new[] { $"{Tenant}:{Tenant}", $"{Platform}:{Registration}", $"{Tenant}:f-1", $"{Other}:{Other}" }),
+        Assert.That(before.Keys, Is.EquivalentTo(new[] { $"{Tenant}:{Tenant}", $"{Platform}:{Registration}", $"{Tenant}:f-1", $"{Tenant}:{SynchroniserService.SupportThreadId}", $"{Other}:{Other}" }),
             "one index, each document under its partition's id");
 
         // This start (CatchUpFrom 0): the same history from the beginning, over that index, in one flush window —

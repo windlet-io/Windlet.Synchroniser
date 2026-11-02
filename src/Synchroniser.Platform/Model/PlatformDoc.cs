@@ -17,6 +17,8 @@ public static class DocTypes
     public const string Feedback = "Feedback";
     /// <summary>One answer of ours on that thread; id = the reply id, in the account's partition.</summary>
     public const string SupportReply = "SupportReply";
+    /// <summary>Where an account's thread stands, what the administrators' inbox reads: id = <c>support-thread</c>, in the account's partition.</summary>
+    public const string SupportThread = "SupportThread";
     /// <summary>
     /// One order by size (get-orders, get-workloads, get-usage, a node's workloads): id = the order id, in the ORDERING account's
     /// partition, folded from Windlet.Market's Ordering stream.
@@ -181,6 +183,24 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>SupportReply: who on our side wrote it (internal: the person is answered by Windlet).</summary>
     public string? SupportAuthorEmail { get; set; }
     public string? SupportAuthorId { get; set; }
+    /// <summary>Feedback: what the person's client could see of that moment, a JSON object of text.</summary>
+    public string? ContextJson { get; set; }
+    /// <summary>Feedback: what they did just before, a JSON list of text, oldest first.</summary>
+    public string? TrailJson { get; set; }
+    /// <summary>SupportReply: pending | sent | refused, what came of its email. None on an answer from before answers were emailed.</summary>
+    public string? SupportEmail { get; set; }
+
+    // ── SupportThread (account partition): Message and Page are the last message's, ClosedAt the account's ──
+    /// <summary>user | support: who spoke last.</summary>
+    public string? SupportLastAuthor { get; set; }
+    public DateTime? SupportLastMessageAt { get; set; }
+    /// <summary>When the oldest message still unanswered was written; none while no one waits.</summary>
+    public DateTime? SupportWaitingSince { get; set; }
+    public int? SupportMessages { get; set; }
+    public int? SupportUnanswered { get; set; }
+    /// <summary>The store position of the last message counted (commit and prepare), so a replay over the last start's index does not count it again.</summary>
+    public long? SupportPosition { get; set; }
+    public long? SupportPreparePosition { get; set; }
 
     // ── Order (ordering account's partition, id = the order id) ──
     /// <summary>The cloud the order went to (`windlet` for Windlet's own market), as every order view names it.</summary>

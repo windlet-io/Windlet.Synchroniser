@@ -155,6 +155,35 @@ public class FeedbackSubmittedV1
     public string? Email { get; set; }
 }
 
+/// <summary>The person wrote to support, with what their client could see of that moment. Who sent it is the metadata's sender.</summary>
+public class FeedbackSubmittedV2
+{
+    public string FeedbackId { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string? Page { get; set; }
+    public Dictionary<string, string>? Context { get; set; }
+    public List<string>? Trail { get; set; }
+}
+
+/// <summary>An administrator answered on the thread, who is the metadata's sender.</summary>
+public class SupportReplyPostedV3
+{
+    public string ReplyId { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+}
+
+/// <summary>The mail provider accepted an answer's email.</summary>
+public class SupportReplyEmailedV1
+{
+    public string ReplyId { get; set; } = string.Empty;
+}
+
+/// <summary>An answer's email cannot go, for good.</summary>
+public class SupportReplyEmailRejectedV1
+{
+    public string ReplyId { get; set; } = string.Empty;
+}
+
 /// <summary>The platform answered on the thread.</summary>
 public class SupportReplyPostedV1
 {

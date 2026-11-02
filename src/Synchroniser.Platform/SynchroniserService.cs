@@ -102,6 +102,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 doc.KeyLabel = null;
                 doc.KeyCreatedAt = null;
                 Indexer.Remove(ModelKeyId(OpenAi), doc.Id);
+                CloseThread(AccountOf(ctx), doc.ClosedAt.Value);
             }, (e, ctx) => At(e.ClosedAt, ctx)) },
         { nameof(ObjectStoredV1), HandleObjectStoredV1 },
         { nameof(ObjectDeletedV1), HandleObjectDeletedV1 },
@@ -110,6 +111,16 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             {
                 var e = d.ToEvent<FeedbackSubmittedV1>();
                 PutMessage(m, DocTypes.Feedback, e.FeedbackId, nameof(FeedbackSubmittedV1), doc => { doc.Message = e.Message; doc.Page = Text(e.Page); doc.Email = Text(e.Email); });
+            } },
+        { nameof(FeedbackSubmittedV2), (d, m) =>
+            {
+                var e = d.ToEvent<FeedbackSubmittedV2>();
+                PutMessage(m, DocTypes.Feedback, e.FeedbackId, nameof(FeedbackSubmittedV2), doc =>
+                {
+                    doc.Message = e.Message; doc.Page = Text(e.Page);
+                    doc.ContextJson = e.Context is { Count: > 0 } ? Flat.Json(e.Context) : null;
+                    doc.TrailJson = e.Trail is { Count: > 0 } ? Flat.Json(e.Trail) : null;
+                });
             } },
         { nameof(SupportReplyPostedV1), (d, m) =>
             {
@@ -124,6 +135,13 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                     doc.Message = e.Message; doc.Email = Text(e.Email); doc.SupportAuthorEmail = Text(e.AuthorEmail); doc.SupportAuthorId = Text(e.AuthorId);
                 });
             } },
+        { nameof(SupportReplyPostedV3), (d, m) =>
+            {
+                var e = d.ToEvent<SupportReplyPostedV3>();
+                PutMessage(m, DocTypes.SupportReply, e.ReplyId, nameof(SupportReplyPostedV3), doc => { doc.Message = e.Message; doc.SupportEmail = "pending"; });
+            } },
+        { nameof(SupportReplyEmailedV1), (d, m) => SettleReplyEmail(m, d.ToEvent<SupportReplyEmailedV1>().ReplyId, "sent", nameof(SupportReplyEmailedV1), "SupportReplyEmailed") },
+        { nameof(SupportReplyEmailRejectedV1), (d, m) => SettleReplyEmail(m, d.ToEvent<SupportReplyEmailRejectedV1>().ReplyId, "refused", nameof(SupportReplyEmailRejectedV1), "SupportReplyEmailRejected") },
         // ── Collaborating: a workspace's people, SynchroniserService.Workspaces.cs ──
         { nameof(WorkspaceCreatedV1), HandleWorkspaceCreatedV1 },
         { nameof(MemberInvitedV1), HandleMemberInvitedV1 },
@@ -286,7 +304,11 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     // one that names a document of another kind there (the account itself: its id is the stream's correlation) is refused,
     // never written over it. A message is written once: the same id again with the same words is the same message (a replay
     // over the last start's index), and with other words a second message the thread keeps out, logged, rather than losing
-    // the first.
+    // the first. Beside the messages, one SupportThread says where the thread stands, what the administrators' inbox reads,
+    // so the inbox is one search with no cap to hit.
+
+    /// <summary>The id of an account's one SupportThread in its partition.</summary>
+    public const string SupportThreadId = "support-thread";
 
     private void PutMessage(JsonElement metadata, string docType, string messageId, string eventName, Action<PlatformDoc> fill)
     {
@@ -295,21 +317,94 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         if (string.IsNullOrWhiteSpace(messageId)) { Logger.LogError("{Event} on account {Account} names no message id: not projected", eventName, account); return; }
         var doc = new PlatformDoc { Id = messageId, DocType = docType, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = ctx.Applies, CreatedAt = ctx.Applies };
         fill(doc);
+        doc.SenderId = ctx.SenderId;
+        doc.SenderKind = ctx.SenderKind;
+        var author = docType == DocTypes.Feedback ? "user" : "support";
+        var written = true;
         if (_dataReader.TryGet(messageId, account, out var held))
         {
             if (held.DocType != docType)
+            {
                 Logger.LogError("{Event} {Id} names a {DocType} of account {Account}: not projected over it", eventName, messageId, held.DocType, account);
-            else if (held.Message != doc.Message)
+                return;
+            }
+            if (held.Message != doc.Message)
+            {
                 Logger.LogError("{Event} {Id} on account {Account} reuses the id of an earlier message: the earlier one is kept", eventName, messageId, account);
+                return;
+            }
+            written = false;
+        }
+        else
+        {
+            Indexer.Index(doc, account);
+        }
+        FoldThread(ctx, account, author, doc, written);
+        if (written)
+        {
+            // The thread is read by a search, which lags a write by a refresh: make it searchable before the page is told to re-read.
+            if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+            _publisherService.PublishToTenant(account, new SupportMessageChanged
+            {
+                TenantId = account, MessageId = messageId, Author = author, Event = eventName, Applies = ctx.Applies
+            }, LiveProcessingStarted);
+        }
+        var type = docType == DocTypes.Feedback ? "FeedbackSubmitted" : "SupportReplyPosted";
+        JsonObject Told() => new() { ["message_id"] = messageId, ["author"] = author };
+        var admin = Told();
+        admin["account"] = account;
+        _changes.Append(Recorded, [new AccountEvent(account, Envelope(type, Told(), messageId, ctx.Applies, node: null, nodeOnly: false)), new AccountEvent(AdminFeed, Envelope(type, admin, messageId, ctx.Applies, node: null, nodeOnly: false))]);
+    }
+
+    /// <summary>
+    /// Where the thread stands after one more message. Every start replays over the last start's index, so a message counts once by
+    /// its store position, the whole position, as an account's cash does; with no position, by whether it was just written.
+    /// </summary>
+    private void FoldThread(EventContext ctx, string account, string author, PlatformDoc message, bool written)
+    {
+        var thread = _dataReader.TryGet(SupportThreadId, account, out var held) ? held : null;
+        if (thread is not null && thread.DocType != DocTypes.SupportThread)
+        {
+            Logger.LogError("A message on account {Account} finds a {DocType} where its thread stands: the thread is not moved", account, thread.DocType);
             return;
         }
+        if (Recorded is { } here ? thread is { SupportPosition: { } commit, SupportPreparePosition: { } prepare } && new KurrentDB.Client.Position((ulong)commit, (ulong)prepare) >= here : !written) return;
+        thread ??= new PlatformDoc { Id = SupportThreadId, DocType = DocTypes.SupportThread, CorrelationId = ctx.CorrelationId, TenantId = account, CreatedAt = ctx.Applies };
+        thread.Applies = ctx.Applies;
+        thread.Message = message.Message;
+        thread.Page = message.Page;
+        thread.SupportLastAuthor = author;
+        thread.SupportLastMessageAt = ctx.Applies;
+        thread.SupportMessages = (thread.SupportMessages ?? 0) + 1;
+        thread.SupportUnanswered = author == "user" ? (thread.SupportUnanswered ?? 0) + 1 : 0;
+        thread.SupportWaitingSince = author == "user" ? thread.SupportWaitingSince ?? ctx.Applies : null;
+        thread.SupportPosition = (long?)Recorded?.CommitPosition ?? thread.SupportPosition;
+        thread.SupportPreparePosition = (long?)Recorded?.PreparePosition ?? thread.SupportPreparePosition;
+        Indexer.Index(thread, account);
+    }
+
+    /// <summary>An account closed leaves the inbox: it takes no more messages, so nobody can answer whoever waits there.</summary>
+    private void CloseThread(string account, DateTime closedAt)
+    {
+        if (!_dataReader.TryGet(SupportThreadId, account, out var thread) || thread.DocType != DocTypes.SupportThread) return;
+        thread.ClosedAt = closedAt;
+        Indexer.Index(thread, account);
+    }
+
+    /// <summary>What came of an answer's email: told to the administrators, who read it on the thread, and never on the account's own stream.</summary>
+    private void SettleReplyEmail(JsonElement metadata, string replyId, string outcome, string eventName, string type)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(replyId, account, DocTypes.SupportReply, eventName, out var doc)) return;
+        doc.SupportEmail = outcome;
         Indexer.Index(doc, account);
-        // The thread is read by a search, which lags a write by a refresh: make it searchable before the page is told to re-read.
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         _publisherService.PublishToTenant(account, new SupportMessageChanged
         {
-            TenantId = account, MessageId = messageId, Author = docType == DocTypes.Feedback ? "user" : "support", Event = eventName, Applies = ctx.Applies
+            TenantId = account, MessageId = replyId, Author = "support", Event = eventName, Applies = ctx.Applies
         }, LiveProcessingStarted);
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope(type, new JsonObject { ["account"] = account, ["message_id"] = replyId, ["email"] = outcome }, replyId, ctx.Applies, node: null, nodeOnly: false))]);
     }
 
     // ── Registration (Registering, platform partition, id = the registration id: a device code, never logged) ──
