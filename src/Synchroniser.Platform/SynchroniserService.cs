@@ -242,7 +242,6 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         doc.BillingState = Text(state);
     }
 
-    /// <summary>A fact about an account folded onto its document. An account never onboarded is a gap, logged: never a document made from half a history.</summary>
     /// <summary>The id of the one key an account held before it could hold several: what a revoke names to end it.</summary>
     private const string DefaultKeyId = "default";
 
@@ -264,6 +263,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         doc.KeyCreatedAt = null;
     }
 
+    /// <summary>A fact about an account folded onto its document. An account never onboarded is a gap, logged: never a document made from half a history.</summary>
     private void FoldAccount<TEvent>(JsonElement data, JsonElement metadata, Action<PlatformDoc, TEvent, EventContext> apply, Func<TEvent, EventContext, DateTime> appliesOf)
     {
         var ctx = EventContext.From(metadata);
