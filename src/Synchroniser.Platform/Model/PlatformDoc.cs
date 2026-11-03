@@ -261,7 +261,7 @@ public class PlatformDoc : IPartitionedDocument
     public int? FetchedObjects { get; set; }
     public long? FetchedBytes { get; set; }
     public int? FetchedSeconds { get; set; }
-    /// <summary>none (null) | pending | stored | failed | forgotten: only an order that started and ended finished or stopped has one.</summary>
+    /// <summary>none (null) | pending | stored | failed | forgotten: only an order that started and ended finished, stopped, or failed by a node's JobFailed saying output_follows has one.</summary>
     public string? OutputState { get; set; }
     public long? OutputBytes { get; set; }
     public int? OutputFileCount { get; set; }
