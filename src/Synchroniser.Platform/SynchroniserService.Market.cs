@@ -296,6 +296,7 @@ public partial class SynchroniserService
                     break;
                 case "JobFinished":
                     End(doc, OrderOutcomes.Finished, null, at);
+                    doc.ExitCode = factData?["exit_code"] is JsonValue exit && exit.TryGetValue<int>(out var code) ? code : null;
                     break;
                 case "JobFailed":
                     End(doc, OrderOutcomes.Failed, Text(factData, "reason"), at);

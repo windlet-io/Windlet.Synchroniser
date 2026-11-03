@@ -65,6 +65,17 @@ public class MarketTests
     // ── an order ──
 
     [Test]
+    public void A_finished_order_keeps_what_its_job_exited_with()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-1", new JsonObject { ["job"] = "job-7" }, T0.AddSeconds(5));
+        Assert.That(Order.ExitCode, Is.Null);
+        Fact("JobFinished", "f-2", new JsonObject { ["job"] = "job-7", ["exit_code"] = 1 }, T0.AddSeconds(65));
+        Assert.That((Order.Outcome, Order.ExitCode), Is.EqualTo(("finished", (int?)1)));
+    }
+
+    [Test]
     public void An_order_is_folded_in_the_ordering_accounts_partition_with_its_receipt_and_told_as_JobQueued()
     {
         Queue();

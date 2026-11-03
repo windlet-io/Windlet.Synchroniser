@@ -248,6 +248,8 @@ public class PlatformDoc : IPartitionedDocument
     public bool? Land { get; set; }
     /// <summary>How many files of /land are stored, and their bytes; null until the first. The files are the account's objects under landed/&lt;order&gt;/.</summary>
     public int? LandedCount { get; set; }
+    /// <summary>What its job exited with, from its node's JobFinished. Null: it did not finish, or its node said none.</summary>
+    public int? ExitCode { get; set; }
     public long? LandedBytes { get; set; }
     /// <summary>Order: the store's position of the last file it added, so one delivered again adds nothing.</summary>
     public long? LandedPosition { get; set; }
