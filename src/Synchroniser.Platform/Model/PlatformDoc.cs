@@ -114,6 +114,10 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>Who the key was issued to: an agent's label, empty for a key minted on the account page.</summary>
     public string? KeyLabel { get; set; }
     public DateTime? KeyCreatedAt { get; set; }
+    /// <summary>Account: the hashes of the keys in <see cref="ApiKeysJson"/>, what the key lookup finds an account by beside <see cref="KeyHash"/>. NEVER served.</summary>
+    public List<string>? KeyHashes { get; set; }
+    /// <summary>Account: the agent keys added since an account can hold several, each its id, label, hash and when it was made; the one key from before stays in <see cref="KeyHash"/> and reads as <c>default</c>. NEVER served whole.</summary>
+    public string? ApiKeysJson { get; set; }
     public DateTime? ClosedAt { get; set; }
     public string? ClosedReason { get; set; }
     /// <summary>The spending cap get-usage reports (amount and currency). No event sets it yet: null = the platform's default.</summary>

@@ -34,16 +34,31 @@ public class BillingIdentitySetV1
     public DateTime SetAt { get; set; }
 }
 
-/// <summary>The account's one agent key, its hash only: minted on the account page (no label) or claimed by an approved agent (its label). Replaces the last.</summary>
+/// <summary>History: the account's one key, its hash only, replacing the last. Nothing raises it since <see cref="ApiKeyGeneratedV2"/>; the key it left reads as the account's <c>default</c>.</summary>
 public class ApiKeyGeneratedV1
 {
     public string Hash { get; set; } = string.Empty;
     public string? KeyLabel { get; set; }
 }
 
-/// <summary>The account's agent key is revoked: the account holds none until the next one.</summary>
+/// <summary>History: the account's one key revoked, the one the V1 left.</summary>
 public class ApiKeyRevokedV1
 {
+    public DateTime RevokedAt { get; set; }
+}
+
+/// <summary>A key added beside those the account holds, its hash only: minted on the account page or claimed by an approved agent.</summary>
+public class ApiKeyGeneratedV2
+{
+    public string KeyId { get; set; } = string.Empty;
+    public string Hash { get; set; } = string.Empty;
+    public string? KeyLabel { get; set; }
+}
+
+/// <summary>One of the account's keys is revoked, <c>default</c> being the one a V1 left; the others stand.</summary>
+public class ApiKeyRevokedV2
+{
+    public string KeyId { get; set; } = string.Empty;
     public DateTime RevokedAt { get; set; }
 }
 

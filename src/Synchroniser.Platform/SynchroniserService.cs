@@ -79,28 +79,34 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 SetBilling(doc, e.LegalName, e.RegistrationNumber, e.AddressLines, e.Country, e.BillingEmail, e.PostalCode, e.State);
                 doc.BillingSetAt = e.SetAt;
             }, (e, ctx) => At(e.SetAt, ctx)) },
-        // The one agent key: a new one replaces the last, minted on the account page (no label) or claimed by an agent (its label).
+        // History: the one agent key an account held before it could hold several, which stays the account's default.
         { nameof(ApiKeyGeneratedV1), (d, m) => FoldAccount<ApiKeyGeneratedV1>(d, m, (doc, e, ctx) =>
             {
                 doc.KeyHash = e.Hash;
                 doc.KeyLabel = e.KeyLabel ?? string.Empty;
                 doc.KeyCreatedAt = ctx.Applies;
             }, (_, ctx) => ctx.Applies) },
-        // Revoked: the account keeps going with no key, and the gate's read of it stops answering the old one.
-        { nameof(ApiKeyRevokedV1), (d, m) => FoldAccount<ApiKeyRevokedV1>(d, m, (doc, _, _) =>
+        { nameof(ApiKeyRevokedV1), (d, m) => FoldAccount<ApiKeyRevokedV1>(d, m, (doc, _, _) => ClearDefaultKey(doc), (e, ctx) => At(e.RevokedAt, ctx)) },
+        // A key beside those the account holds, minted on the account page or claimed by an agent; redelivered, the same one.
+        { nameof(ApiKeyGeneratedV2), (d, m) => FoldAccount<ApiKeyGeneratedV2>(d, m, (doc, e, ctx) =>
             {
-                doc.KeyHash = null;
-                doc.KeyLabel = null;
-                doc.KeyCreatedAt = null;
+                var keys = ApiKeys(doc);
+                if (keys.All(k => k.Id != e.KeyId)) keys.Add(new ApiKeyEntry(e.KeyId, e.KeyLabel ?? string.Empty, e.Hash, ctx.Applies));
+                SetApiKeys(doc, keys);
+            }, (_, ctx) => ctx.Applies) },
+        // Revoked: the gate's read of the account stops answering that key, and the others stand.
+        { nameof(ApiKeyRevokedV2), (d, m) => FoldAccount<ApiKeyRevokedV2>(d, m, (doc, e, _) =>
+            {
+                if (e.KeyId == DefaultKeyId) ClearDefaultKey(doc);
+                else SetApiKeys(doc, ApiKeys(doc).Where(k => k.Id != e.KeyId).ToList());
             }, (e, ctx) => At(e.RevokedAt, ctx)) },
-        // Closed for good: the key goes with it, and the gate's read of the account says so at once.
+        // Closed for good: its keys go with it, and the gate's read of the account says so at once.
         { nameof(AccountClosedV1), (d, m) => FoldAccount<AccountClosedV1>(d, m, (doc, e, ctx) =>
             {
                 doc.ClosedAt = At(e.ClosedAt, ctx);
                 doc.ClosedReason = e.Reason;
-                doc.KeyHash = null;
-                doc.KeyLabel = null;
-                doc.KeyCreatedAt = null;
+                ClearDefaultKey(doc);
+                SetApiKeys(doc, []);
                 Indexer.Remove(ModelKeyId(OpenAi), doc.Id);
                 CloseThread(AccountOf(ctx), doc.ClosedAt.Value);
             }, (e, ctx) => At(e.ClosedAt, ctx)) },
@@ -237,6 +243,27 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     }
 
     /// <summary>A fact about an account folded onto its document. An account never onboarded is a gap, logged: never a document made from half a history.</summary>
+    /// <summary>The id of the one key an account held before it could hold several: what a revoke names to end it.</summary>
+    private const string DefaultKeyId = "default";
+
+    private sealed record ApiKeyEntry(string Id, string Label, string Hash, DateTime CreatedAt);
+
+    private static List<ApiKeyEntry> ApiKeys(PlatformDoc doc) =>
+        doc.ApiKeysJson is { Length: > 0 } json ? JsonSerializer.Deserialize<List<ApiKeyEntry>>(json) ?? [] : [];
+
+    private static void SetApiKeys(PlatformDoc doc, List<ApiKeyEntry> keys)
+    {
+        doc.ApiKeysJson = keys.Count > 0 ? JsonSerializer.Serialize(keys) : null;
+        doc.KeyHashes = keys.Count > 0 ? keys.Select(k => k.Hash).ToList() : null;
+    }
+
+    private static void ClearDefaultKey(PlatformDoc doc)
+    {
+        doc.KeyHash = null;
+        doc.KeyLabel = null;
+        doc.KeyCreatedAt = null;
+    }
+
     private void FoldAccount<TEvent>(JsonElement data, JsonElement metadata, Action<PlatformDoc, TEvent, EventContext> apply, Func<TEvent, EventContext, DateTime> appliesOf)
     {
         var ctx = EventContext.From(metadata);

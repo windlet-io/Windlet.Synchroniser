@@ -105,6 +105,43 @@ public class PlatformTests
     }
 
     [Test]
+    public void Several_keys_stand_beside_the_one_from_before_and_each_goes_on_its_own()
+    {
+        Onboard();
+        Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64), KeyLabel = "windlet" }, Tenant, at: T0.AddMinutes(1));
+        Send(new ApiKeyGeneratedV2 { KeyId = "k1", Hash = new string('b', 64), KeyLabel = "best-cli on one" }, Tenant, at: T0.AddMinutes(2));
+        Send(new ApiKeyGeneratedV2 { KeyId = "k2", Hash = new string('c', 64), KeyLabel = "best-cli on two" }, Tenant, at: T0.AddMinutes(3));
+        Send(new ApiKeyGeneratedV2 { KeyId = "k2", Hash = new string('c', 64), KeyLabel = "best-cli on two" }, Tenant, at: T0.AddMinutes(3));
+
+        var account = Doc(Tenant);
+        Assert.That(account.KeyHash, Is.EqualTo(new string('a', 64)), "a new key replaces nothing");
+        Assert.That(account.KeyHashes, Is.EqualTo(new[] { new string('b', 64), new string('c', 64) }), "the same key redelivered is one");
+
+        Send(new ApiKeyRevokedV2 { KeyId = "k1", RevokedAt = T0.AddMinutes(4) }, Tenant, at: T0.AddMinutes(4));
+        Assert.That(Doc(Tenant).KeyHashes, Is.EqualTo(new[] { new string('c', 64) }));
+        Assert.That(Doc(Tenant).KeyHash, Is.EqualTo(new string('a', 64)));
+
+        Send(new ApiKeyRevokedV2 { KeyId = "default", RevokedAt = T0.AddMinutes(5) }, Tenant, at: T0.AddMinutes(5));
+        account = Doc(Tenant);
+        Assert.That((account.KeyHash, account.KeyLabel), Is.EqualTo(((string?)null, (string?)null)), "default names the one from before");
+        Assert.That(account.KeyHashes, Is.EqualTo(new[] { new string('c', 64) }));
+        Assert.That(account.ApiKeysJson, Does.Contain("best-cli on two").And.Contain("k2"));
+        Assert.That(Told<AccountChanged>().Select(t => t.Message.Event).Last(), Is.EqualTo(nameof(ApiKeyRevokedV2)));
+    }
+
+    [Test]
+    public void Closing_an_account_takes_every_key()
+    {
+        Onboard();
+        Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant, at: T0.AddMinutes(1));
+        Send(new ApiKeyGeneratedV2 { KeyId = "k1", Hash = new string('b', 64) }, Tenant, at: T0.AddMinutes(2));
+        Send(new AccountClosedV1 { ClosedAt = T0.AddMinutes(3) }, Tenant, at: T0.AddMinutes(3));
+
+        var account = Doc(Tenant);
+        Assert.That((account.KeyHash, account.KeyHashes, account.ApiKeysJson), Is.EqualTo(((string?)null, (List<string>?)null, (string?)null)));
+    }
+
+    [Test]
     public void A_fact_about_an_account_never_onboarded_is_a_gap_never_a_document()
     {
         Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant);
