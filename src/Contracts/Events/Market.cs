@@ -55,6 +55,23 @@ public class NodeFactReportedV1
     public DateTime ReportedAt { get; set; }
 }
 
+/// <summary>
+/// The order's end, metered (spec#201, decision 16): the whole seconds it ran, those billed (none when its node ended it after its
+/// start), what ended it (job, client or node), its receipt's price and the amount billed in whole millionths of its currency.
+/// </summary>
+public class RunMeteredV1
+{
+    public long Seconds { get; set; }
+    public long BilledSeconds { get; set; }
+    public string Cause { get; set; } = string.Empty;
+    public decimal PricePerSecond { get; set; }
+    public long AmountMillionths { get; set; }
+    public string Currency { get; set; } = string.Empty;
+    public string? NodeId { get; set; }
+    public DateTime? StartedAt { get; set; }
+    public DateTime EndedAt { get; set; }
+}
+
 /// <summary>The market ended the order as failed: no node in time, or the node that ran it was lost.</summary>
 public class JobFailedV1
 {

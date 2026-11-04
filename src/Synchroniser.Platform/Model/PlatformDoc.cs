@@ -237,6 +237,14 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? PlacedAt { get; set; }
     public DateTime? StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
+    /// <summary>
+    /// The order's end, metered (spec#201): the whole seconds it ran, those billed, the amount billed in whole millionths of its
+    /// currency, and what ended it (job, client or node). Null on an order that ended before metering, which a bill works out as before.
+    /// </summary>
+    public long? MeteredSeconds { get; set; }
+    public long? BilledSeconds { get; set; }
+    public long? BilledMillionths { get; set; }
+    public string? MeteredCause { get; set; }
     /// <summary>best-peer's job id once the node started it.</summary>
     public string? Job { get; set; }
     /// <summary>The node it was placed on, by id (names are per account): get-node searches the orders on a node across partitions with it.</summary>

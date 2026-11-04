@@ -251,6 +251,25 @@ public partial class SynchroniserService
         _changes.Append(Recorded, told);
     }
 
+    /// <summary>
+    /// The order's end, metered: kept on its document for the bill, and told to the ordering account alone with what it was billed and
+    /// why, never the node, which is the platform's to know.
+    /// </summary>
+    private void HandleRunMeteredV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.RunMeteredV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.EndedAt, ctx);
+            doc.MeteredSeconds = e.Seconds;
+            doc.BilledSeconds = e.BilledSeconds;
+            doc.BilledMillionths = e.AmountMillionths;
+            doc.MeteredCause = e.Cause;
+            return ("RunMetered", new JsonObject
+            {
+                ["order"] = doc.Id, ["seconds"] = e.Seconds, ["billed_seconds"] = e.BilledSeconds, ["cost"] = e.AmountMillionths / 1_000_000m,
+                ["currency"] = e.Currency, ["cause"] = e.Cause
+            }, at);
+        }, toNode: false);
+
     private void HandleJobStoppedV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.JobStoppedV1>(data, metadata, (doc, e, ctx) =>
         {

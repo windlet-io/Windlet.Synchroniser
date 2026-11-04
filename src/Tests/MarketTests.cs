@@ -62,6 +62,51 @@ public class MarketTests
         Send(new NodeFactReportedV1 { NodeId = NodeId, FactId = id, FactType = type, Fact = fact.ToJsonString(), ReportedAt = at ?? T0.AddSeconds(5) }, OrderId, Orderer, at ?? T0.AddSeconds(5));
     }
 
+    // ── an order's metering (spec#201, decision 16) ──
+
+    private void Metered(long seconds, long billed, string cause, long amount, DateTime at) =>
+        Send(new RunMeteredV1
+        {
+            Seconds = seconds, BilledSeconds = billed, Cause = cause, PricePerSecond = 0.0004m, AmountMillionths = amount, Currency = "EUR",
+            NodeId = NodeId, StartedAt = T0.AddSeconds(5), EndedAt = at
+        }, OrderId, Orderer, at);
+
+    [Test]
+    public void An_orders_metering_is_kept_on_it_and_told_to_its_account_without_its_node()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-1", new JsonObject { ["job"] = "job-7" }, T0.AddSeconds(5));
+        Fact("JobFinished", "f-2", new JsonObject { ["job"] = "job-7" }, T0.AddSeconds(105));
+        _stream.Appended.Clear();
+        _hub.Told.Clear();
+        Metered(100, 100, "job", 40_000, T0.AddSeconds(105));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.MeteredSeconds, Order.BilledSeconds, Order.BilledMillionths, Order.MeteredCause), Is.EqualTo(((long?)100, (long?)100, (long?)40_000, "job")));
+            var told = Told("RunMetered").Single();
+            Assert.That(told.TenantId, Is.EqualTo(Orderer));
+            var data = told.Envelope["data"]!.AsObject();
+            Assert.That((data["order"]!.GetValue<string>(), data["seconds"]!.GetValue<long>(), data["billed_seconds"]!.GetValue<long>(), data["cost"]!.GetValue<decimal>(), data["currency"]!.GetValue<string>(), data["cause"]!.GetValue<string>()),
+                Is.EqualTo((OrderId, 100L, 100L, 0.04m, "EUR", "job")));
+            Assert.That(data.ContainsKey("node_id") || data.ContainsKey("node") || data.ContainsKey("peer"), Is.False, "the renter is never told the node");
+            Assert.That(_stream.Appended.Where(a => a.TenantId == Host), Is.Empty, "the node's operator is not told what the renter was billed");
+            Assert.That(_hub.Told.Select(t => t.Message).OfType<OrderChanged>().Select(m => m.Event), Does.Contain(nameof(RunMeteredV1)));
+        });
+    }
+
+    [Test]
+    public void An_order_its_node_ended_after_its_start_reads_as_billed_nothing()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-1", new JsonObject { ["job"] = "job-7" }, T0.AddSeconds(5));
+        Send(new JobFailedV1 { Reason = SynchroniserService.NodeLostReason, EndedAt = T0.AddSeconds(55) }, OrderId, Orderer, T0.AddSeconds(55));
+        Metered(50, 0, "node", 0, T0.AddSeconds(55));
+        Assert.That((Order.MeteredSeconds, Order.BilledSeconds, Order.BilledMillionths, Order.MeteredCause, Order.Outcome), Is.EqualTo(((long?)50, (long?)0, (long?)0, "node", OrderOutcomes.Lost)));
+    }
+
     // ── an order ──
 
     [Test]
