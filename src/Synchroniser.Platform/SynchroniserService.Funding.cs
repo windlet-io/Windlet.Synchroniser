@@ -95,6 +95,37 @@ public partial class SynchroniserService
     }
 
     /// <summary>
+    /// Cash the platform drew for what the account used (spec#203), told as what it took and the balance it left, which can be below zero.
+    /// A compute draw also marks its order drawn, set and never added so every delivery leaves it the same, and only an order the account
+    /// holds: a draw for an order never declared takes the cash and makes no order.
+    /// </summary>
+    private void HandleCashDrawnV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<CashDrawnV1>();
+        if (string.IsNullOrWhiteSpace(e.Ref)) { Logger.LogError("{Event} names nothing it was drawn for: not projected", nameof(CashDrawnV1)); return; }
+        var at = At(e.At, ctx);
+        FoldCash(ctx, nameof(CashDrawnV1), "CashDrawn", e.Ref, -e.Amount, null, at, (account, balance) =>
+        {
+            JsonObject Told() => new() { ["ref"] = e.Ref, ["kind"] = e.Kind, ["amount"] = e.Amount, ["currency"] = e.Currency, ["balance"] = balance };
+            var admin = Told();
+            admin["account"] = account;
+            return [new AccountEvent(account, Envelope("CashDrawn", Told(), e.Ref, at, node: null, nodeOnly: false)), new AccountEvent(AdminFeed, Envelope("CashDrawn", admin, e.Ref, at, node: null, nodeOnly: false))];
+        });
+        if (e.Kind != "compute") return;
+        var owner = AccountOf(ctx);
+        if (!_dataReader.TryGet(e.Ref, owner, out var order) || order.DocType != DocTypes.Order)
+        {
+            Logger.LogWarning("{Event} for an order never declared: {Id} (partition {Partition}); the cash is folded, no order is marked", nameof(CashDrawnV1), e.Ref, owner);
+            return;
+        }
+        order.DrawnMillionths = e.Amount;
+        order.Applies = at;
+        Indexer.Index(order, owner);
+        TellOrder(order, nameof(CashDrawnV1));
+    }
+
+    /// <summary>
     /// One fact of an account's cash: a document of its own for the history, then the account's one Cash document, which adds it to the
     /// balance. Every start replays the whole history over the index the last start left, where the balance already holds what it replays,
     /// so the Cash document keeps the store's position of the last fact it added and adds only what comes after: one write says both, so

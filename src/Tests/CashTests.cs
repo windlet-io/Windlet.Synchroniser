@@ -291,6 +291,118 @@ public class CashTests
         Assert.That(_stream.Appended, Is.Empty);
     }
 
+    private const string Order = "4f1e9c2a-0000-4000-8000-0000000000a1";
+
+    private Task Drawn(string reference, long amount, DateTime at, ulong position, string kind = "compute")
+    {
+        var (data, meta) = Events.Of(new CashDrawnV1 { Ref = reference, Kind = kind, Amount = amount, Currency = "EUR", At = at }, Tenant, Tenant, at,
+            new Dictionary<string, string> { ["sender-id"] = "system:funding-pm", ["sender-kind"] = "system" });
+        return _sut.FoldAsync(nameof(CashDrawnV1), at, data.GetRawText(), meta.GetRawText(), default, new Position(position, position));
+    }
+
+    private void AnOrder() =>
+        _store.Index(new PlatformDoc { Id = Order, DocType = DocTypes.Order, TenantId = Tenant, CorrelationId = Order, Phase = "ended", Applies = T0 }, Tenant);
+
+    [Test]
+    public async Task A_draw_takes_its_amount_from_the_balance_and_is_a_fact_that_took()
+    {
+        await Bought("pay_1", 50_000_000, T0, 100);
+        await Drawn(Order, 1_250_000, T0.AddMinutes(1), 200);
+
+        var fact = _store[SynchroniserService.CashFactId("CashDrawn", Order), Tenant];
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(48_750_000));
+            Assert.That((fact.DocType, fact.CashFactType, fact.CashRef, fact.CashAmount, fact.CashBalance, fact.SenderId, fact.SenderKind),
+                Is.EqualTo((DocTypes.CashFact, (string?)"CashDrawn", (string?)Order, (long?)-1_250_000, (long?)48_750_000, (string?)"system:funding-pm", (string?)"system")));
+            Assert.That(_hub.Told.Select(t => t.Message).OfType<AccountChanged>().Select(m => m.Event), Does.Contain(nameof(CashDrawnV1)));
+        });
+    }
+
+    [Test]
+    public async Task A_draw_is_told_to_the_account_and_with_the_account_on_the_admin_feed()
+    {
+        await Drawn(Order, 1_250_000, T0, 100);
+
+        var account = _stream.Appended.Single(t => t.TenantId == Tenant).Envelope;
+        var feed = _stream.Appended.Single(t => t.TenantId == SynchroniserService.AdminFeed).Envelope;
+        Assert.Multiple(() =>
+        {
+            Assert.That((account["type"]!.GetValue<string>(), account["correlationid"]!.GetValue<string>()), Is.EqualTo(("CashDrawn", Order)));
+            Assert.That(account["data"]!.ToJsonString(), Is.EqualTo($$"""{"ref":"{{Order}}","kind":"compute","amount":1250000,"currency":"EUR","balance":-1250000}"""));
+            Assert.That(feed["type"]!.GetValue<string>(), Is.EqualTo("CashDrawn"));
+            Assert.That(feed["data"]!.ToJsonString(), Is.EqualTo($$"""{"ref":"{{Order}}","kind":"compute","amount":1250000,"currency":"EUR","balance":-1250000,"account":"{{Tenant}}"}"""));
+        });
+    }
+
+    [Test]
+    public async Task A_replayed_draw_takes_nothing_more_and_leaves_its_order_drawn_the_same()
+    {
+        AnOrder();
+        await Bought("pay_1", 50_000_000, T0, 100);
+        await Drawn(Order, 1_250_000, T0.AddMinutes(1), 200);
+        await Bought("pay_1", 50_000_000, T0, 100);
+        await Drawn(Order, 1_250_000, T0.AddMinutes(1), 200);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(48_750_000));
+            Assert.That(_store[Order, Tenant].DrawnMillionths, Is.EqualTo(1_250_000));
+        });
+    }
+
+    [Test]
+    public async Task A_compute_draw_marks_its_order_drawn_and_tells_the_orders_page()
+    {
+        AnOrder();
+        await Drawn(Order, 1_250_000, T0.AddMinutes(1), 100);
+
+        var order = _store[Order, Tenant];
+        Assert.Multiple(() =>
+        {
+            Assert.That((order.DocType, order.DrawnMillionths, order.Phase), Is.EqualTo((DocTypes.Order, (long?)1_250_000, (string?)"ended")));
+            var told = _hub.Told.Select(t => t.Message).OfType<OrderChanged>().Single();
+            Assert.That((told.OrderId, told.Event), Is.EqualTo((Order, nameof(CashDrawnV1))));
+        });
+    }
+
+    [Test]
+    public async Task A_draw_for_an_order_never_declared_takes_the_cash_and_makes_no_order()
+    {
+        await Drawn(Order, 1_250_000, T0, 100);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(-1_250_000));
+            Assert.That(_store.OfType(DocTypes.Order), Is.Empty, "no phantom order");
+            Assert.That(_hub.Told.Select(t => t.Message).OfType<OrderChanged>(), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task A_draw_can_leave_the_balance_below_zero()
+    {
+        await Fold(new CashGrantedV1 { GrantId = "g-1", Amount = 1_000_000, At = T0 }, nameof(CashGrantedV1), T0, 100);
+        await Drawn(Order, 3_000_000, T0.AddMinutes(1), 200);
+
+        Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(-2_000_000));
+        Assert.That(_store[SynchroniserService.CashFactId("CashDrawn", Order), Tenant].CashBalance, Is.EqualTo(-2_000_000));
+    }
+
+    [Test]
+    public async Task A_draw_naming_nothing_is_not_projected()
+    {
+        AnOrder();
+        await Drawn("", 1_000_000, T0, 100);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.OfType(DocTypes.Cash), Is.Empty);
+            Assert.That(_stream.Appended, Is.Empty);
+            Assert.That(_store[Order, Tenant].DrawnMillionths, Is.Null);
+        });
+    }
+
     private sealed class TestablePlatformRepo() : PlatformDocumentRepo(new FakeElasticsearch().Client, "windlet-platform", 3_600_000, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
     {
         public bool Holds(PlatformDoc doc) => HeldUntilLive(doc);

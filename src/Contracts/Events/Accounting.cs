@@ -347,6 +347,20 @@ public class CashRestoredV1
     public DateTime At { get; set; }
 }
 
+/// <summary>
+/// Cash the platform drew from an account for what it used (Funding; spec#203), raised by the funding process manager: Ref is what it
+/// was drawn for (the order's id when Kind is "compute", the only kind for now), Amount positive in whole millionths of the currency,
+/// which it takes away and can leave below zero.
+/// </summary>
+public class CashDrawnV1
+{
+    public string Ref { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public long Amount { get; set; }
+    public string Currency { get; set; } = string.Empty;
+    public DateTime At { get; set; }
+}
+
 /// <summary>One of the account's own settings holds a new value (ManagingAccount, the account's stream; spec#148 decision 9); who set it is the metadata's sender (spec#149).</summary>
 public class TenantSettingSetV1
 {

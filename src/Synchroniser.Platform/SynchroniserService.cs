@@ -182,6 +182,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(CashBoughtV1), (d, m) => HandleCashBoughtV1(d, m) },
         { nameof(CashTakenBackV1), (d, m) => HandleCashTakenBackV1(d, m) },
         { nameof(CashRestoredV1), (d, m) => HandleCashRestoredV1(d, m) },
+        { nameof(CashDrawnV1), (d, m) => HandleCashDrawnV1(d, m) },
         // ── Ordering and Hosting (Windlet.Market): the orders and the nodes, SynchroniserService.Market.cs ──
         { nameof(Market.JobQueuedV1), HandleJobQueuedV1 },
         { nameof(Market.JobQueuedV2), HandleJobQueuedV2 },

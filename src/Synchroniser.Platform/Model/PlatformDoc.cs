@@ -245,6 +245,11 @@ public class PlatformDoc : IPartitionedDocument
     public long? BilledSeconds { get; set; }
     public long? BilledMillionths { get; set; }
     public string? MeteredCause { get; set; }
+    /// <summary>
+    /// The cash drawn from the ordering account for the order (spec#203, CashDrawnV1 of kind compute), in whole millionths of its currency,
+    /// set (never added) so a replay changes nothing. Null on an order nothing was drawn for.
+    /// </summary>
+    public long? DrawnMillionths { get; set; }
     /// <summary>best-peer's job id once the node started it.</summary>
     public string? Job { get; set; }
     /// <summary>The node it was placed on, by id (names are per account): get-node searches the orders on a node across partitions with it.</summary>
