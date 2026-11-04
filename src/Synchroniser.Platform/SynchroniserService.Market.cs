@@ -252,8 +252,8 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// The order's end, metered: kept on its document for the bill, and told to the ordering account alone with what it was billed and
-    /// why, never the node, which is the platform's to know.
+    /// The order's end, metered: kept on its document for the bill, told to the ordering account with what it was billed and why and
+    /// never the node, and to the admin feed with the account and the node as every order's fact is; never to the node's operator.
     /// </summary>
     private void HandleRunMeteredV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.RunMeteredV1>(data, metadata, (doc, e, ctx) =>

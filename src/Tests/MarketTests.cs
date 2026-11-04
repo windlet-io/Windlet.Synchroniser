@@ -92,6 +92,9 @@ public class MarketTests
                 Is.EqualTo((OrderId, 100L, 100L, 0.04m, "EUR", "job")));
             Assert.That(data.ContainsKey("node_id") || data.ContainsKey("node") || data.ContainsKey("peer"), Is.False, "the renter is never told the node");
             Assert.That(_stream.Appended.Where(a => a.TenantId == Host), Is.Empty, "the node's operator is not told what the renter was billed");
+            var admin = ToldAdmin("RunMetered").Single().Envelope["data"]!.AsObject();
+            Assert.That((admin["account"]!.GetValue<string>(), admin["node_id"]!.GetValue<string>(), admin["cost"]!.GetValue<decimal>()), Is.EqualTo((Orderer, NodeId, 0.04m)),
+                "the admin feed is told it as every order's fact, with the account and the node");
             Assert.That(_hub.Told.Select(t => t.Message).OfType<OrderChanged>().Select(m => m.Event), Does.Contain(nameof(RunMeteredV1)));
         });
     }
