@@ -215,6 +215,10 @@ public class PlatformDoc : IPartitionedDocument
     public string? Cloud { get; set; }
     /// <summary>The size from the menu the order names; the hardware never appears on an order.</summary>
     public string? Size { get; set; }
+    /// <summary>The offer's or the filter's id an order by an offer or a filter asked for (spec#252); null on an order by size.</summary>
+    public string? Asked { get; set; }
+    /// <summary>The offers it accepts, each at its price per second when it was queued, as JSON: <c>[{"offer","price_per_second"}]</c>; null on an order by size.</summary>
+    public string? AcceptedJson { get; set; }
     /// <summary>queued | pulling | running | ended.</summary>
     public string? Phase { get; set; }
     /// <summary>finished | failed | stopped | lost, once ended.</summary>

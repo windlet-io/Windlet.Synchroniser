@@ -607,4 +607,43 @@ public class MarketTests
         catchingUp.StartLiveProcessing();
         Assert.That((stream.IsLive, refreshedByThen), Is.EqualTo((true, 1)), "the hand-over flushed the buffer; the index is refreshed, then the stream sends");
     }
+
+    [Test]
+    public void An_order_by_a_filter_folds_what_it_asked_for_and_its_accepted_offers_at_their_queued_prices_with_the_highest_as_its_price()
+    {
+        Send(new JobQueuedV9
+        {
+            TenantId = Orderer, Size = null!, Asked = "cuda-24gb", Image = "img", MemoryBytes = 25769803776, ComputeApi = "cuda", ComputeVersion = "12", HostMemoryBytes = 25769803776,
+            DiskBytes = 53687091200, Currency = "EUR", QueuedAt = T0,
+            Accepted = [new AcceptedOffer { Offer = "rtx-3090", PricePerSecond = 0.00008 }, new AcceptedOffer { Offer = "rtx-5090", PricePerSecond = 0.00019 }]
+        }, OrderId, Orderer);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.Asked, Order.Size, Order.PricePerSecond, Order.DiskBytes, Order.HostMemoryBytes), Is.EqualTo(("cuda-24gb", (string?)null, (double?)0.00019, (long?)53687091200, (long?)25769803776)));
+            Assert.That(JsonNode.Parse(Order.AcceptedJson!)!.ToJsonString(), Is.EqualTo("""[{"offer":"rtx-3090","price_per_second":8E-05},{"offer":"rtx-5090","price_per_second":0.00019}]"""));
+            var data = Told("JobQueued").Single().Envelope["data"]!.AsObject();
+            Assert.That((data["asked"]!.GetValue<string>(), data.ContainsKey("size")), Is.EqualTo(("cuda-24gb", false)), "an order by a filter names no size");
+            var receipt = data["receipt"]!.AsObject();
+            Assert.That(receipt.Select(p => p.Key), Is.EqualTo(new[] { "asked", "accepted", "price_per_second", "currency" }));
+            Assert.That(receipt["accepted"]!.AsArray().Select(a => (a!["offer"]!.GetValue<string>(), a["price_per_second"]!.GetValue<double>())), Is.EqualTo(new[] { ("rtx-3090", 0.00008), ("rtx-5090", 0.00019) }));
+        });
+    }
+
+    [Test]
+    public void An_order_by_size_keeps_its_receipt_as_it_was()
+    {
+        Queue();
+
+        Assert.That(Order.Asked, Is.Null);
+        Assert.That(Told("JobQueued").Single().Envelope["data"]!["receipt"]!.AsObject().Select(p => p.Key), Is.EqualTo(new[] { "size", "price_per_second", "currency" }));
+    }
+
+    [Test]
+    public void An_order_by_an_offer_that_names_no_accepted_offer_is_not_projected()
+    {
+        Send(new JobQueuedV9 { TenantId = Orderer, Size = null!, Asked = "rtx-3090", Image = "img", MemoryBytes = 1, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0, Accepted = [] }, OrderId, Orderer);
+
+        Assert.That(_store.TryGet(OrderId, Orderer, out _), Is.False);
+    }
 }

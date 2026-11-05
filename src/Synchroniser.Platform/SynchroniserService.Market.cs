@@ -80,12 +80,32 @@ public partial class SynchroniserService
     }
 
     /// <summary>
+    /// An order by an offer or a filter (spec#252): what it asked for and the offers it accepts at their queued prices go on the order,
+    /// and its price is the highest accepted, which the account's cap holds until its placement sets one (spec#253). No size.
+    /// </summary>
+    private void HandleJobQueuedV9(JsonElement data, JsonElement metadata)
+    {
+        var e = data.ToEvent<Market.JobQueuedV9>();
+        var accepted = (e.Accepted ?? []).Where(a => a is not null).ToList();
+        if (accepted.Count == 0 || Text(e.Asked) is not { } asked)
+        {
+            Logger.LogError("JobQueuedV9 {Id} names no offer it accepts: not projected", EventContext.From(metadata).CorrelationId);
+            return;
+        }
+        e.Size = null!;
+        e.PricePerSecond = accepted.Max(a => a.PricePerSecond);
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV9), e.DiskBytes, e.DiskBytes is null ? null : e.Inputs ?? [], e.ImageBytes, e.Network,
+            e.Network is null ? null : e.Sites ?? [], e.Port, e.Endpoint, e.Land ? true : null,
+            asked, Flat.Json(accepted.Select(a => new JsonObject { ["offer"] = a.Offer, ["price_per_second"] = a.PricePerSecond }).ToList()));
+    }
+
+    /// <summary>
     /// An order taken, on any version: the second adds the host memory floor its node must give it, the third its disk and inputs,
     /// the fourth its image's size from the platform's registry, which market-pm holds a node's image bound to, the sixth its network
     /// and the sites it may reach, which its node is told when it is placed, the seventh its port, which its node is told too, and the
     /// address the gateway answers it at, which only its account is, once the job answers, and the eighth that it lands, which its node is told too.
     /// </summary>
-    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null, bool? land = null)
+    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null, bool? land = null, string? asked = null, string? acceptedJson = null)
     {
         var account = ctx.TenantId ?? Account(e.TenantId);
         if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
@@ -101,15 +121,18 @@ public partial class SynchroniserService
             Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
             ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind),
             DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs), ImageBytes = imageBytes,
-            Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites), Port = port, Endpoint = Text(endpoint), Land = land
+            Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites), Port = port, Endpoint = Text(endpoint), Land = land,
+            Asked = asked, AcceptedJson = acceptedJson
         };
         Indexer.Index(doc, account);
         TellOrder(doc, eventName);
         var queued = new JsonObject
         {
-            ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["size"] = doc.Size, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
+            ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
             ["attempt"] = doc.Attempt, ["receipt"] = Receipt(doc)
         };
+        if (doc.Size is { } size) queued["size"] = size;
+        else queued["asked"] = doc.Asked;
         if (diskBytes is { } disk) queued["disk_bytes"] = disk;
         if (inputs is not null) queued["inputs"] = JsonNode.Parse(doc.InputsJson!);
         TellAccountStream(doc, "JobQueued", queued, at, toNode: false);
@@ -448,7 +471,15 @@ public partial class SynchroniserService
         return told;
     }
 
-    private static JsonObject Receipt(PlatformDoc doc) => new() { ["size"] = doc.Size, ["price_per_second"] = doc.PricePerSecond, ["currency"] = doc.Currency };
+    /// <summary>
+    /// The order's receipt: an order by size names its size, price and currency; one by an offer or a filter (spec#252) names what it
+    /// asked for and the offers it accepts at their queued prices, with the highest as its price until its placement sets one.
+    /// </summary>
+    private static JsonObject Receipt(PlatformDoc doc)
+    {
+        if (doc.Asked is not { } asked) return new() { ["size"] = doc.Size, ["price_per_second"] = doc.PricePerSecond, ["currency"] = doc.Currency };
+        return new() { ["asked"] = asked, ["accepted"] = JsonNode.Parse(doc.AcceptedJson ?? "[]"), ["price_per_second"] = doc.PricePerSecond, ["currency"] = doc.Currency };
+    }
 
     /// <summary>The ordering account's pages hear the order moved; so do the pages of the node's operator, whose get-node lists it.</summary>
     private void TellOrder(PlatformDoc doc, string eventName)

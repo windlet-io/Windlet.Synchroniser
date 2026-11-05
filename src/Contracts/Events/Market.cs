@@ -222,6 +222,32 @@ public class JobQueuedV8 : JobQueuedV2
     public bool Land { get; set; }
 }
 
+/// <summary>
+/// An order taken by an offer or a filter (behavioralstate/spec#252): what it asked for, the offers it accepts at their prices when it was
+/// queued, and every field it has of the earlier versions. It names no size and carries no one price: the receipt's is the highest
+/// accepted, the one its account's cap holds until its placement sets one (spec#253).
+/// </summary>
+public class JobQueuedV9 : JobQueuedV2
+{
+    public string Asked { get; set; } = string.Empty;
+    public List<AcceptedOffer>? Accepted { get; set; }
+    public long? DiskBytes { get; set; }
+    public long? ImageBytes { get; set; }
+    public List<string>? Inputs { get; set; }
+    public string? Network { get; set; }
+    public List<string>? Sites { get; set; }
+    public int? Port { get; set; }
+    public string? Endpoint { get; set; }
+    public bool Land { get; set; }
+}
+
+/// <summary>One offer an order by an offer or a filter accepts, at its price per second when the order was queued.</summary>
+public class AcceptedOffer
+{
+    public string Offer { get; set; } = string.Empty;
+    public double PricePerSecond { get; set; }
+}
+
 /// <summary>One file the order's job moved into /land is stored on the account's storage (spec#218).</summary>
 public class ResultLandedV1
 {
