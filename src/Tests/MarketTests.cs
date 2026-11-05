@@ -717,6 +717,27 @@ public class MarketTests
         });
     }
 
+    [Test]
+    public void A_requeue_of_an_order_by_a_filter_delivered_again_after_its_next_placement_is_told_again_on_no_card()
+    {
+        QueueByFilter();
+        Send(new JobPlacedV3 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", Offer = "rtx-3090", Model = "RTX 3090", PricePerSecond = 0.00008, PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+        var requeue = new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was restarted", Attempt = 2, RequeuedAt = T0.AddSeconds(20) };
+        Send(requeue, OrderId, Orderer, T0.AddSeconds(20));
+        const string other = "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d";
+        Send(new JobPlacedV3 { NodeId = other, Node = "lab-b", NodeTenantId = Host, Device = "gpu-0", Offer = "rtx-4090", Model = "RTX 4090", PricePerSecond = 0.00011, PlacedAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        _stream.Appended.Clear();
+        Send(requeue, OrderId, Orderer, T0.AddSeconds(20));
+
+        var receipt = Told("JobQueued").Single().Envelope["data"]!["receipt"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.Offer, Order.NodeId), Is.EqualTo(((string?)"rtx-4090", (string?)other)), "the placement since stands");
+            Assert.That(receipt.Select(p => p.Key), Is.EqualTo(new[] { "asked", "accepted", "price_per_second", "currency" }), "told again as it was first told");
+            Assert.That(receipt["price_per_second"]!.GetValue<double>(), Is.EqualTo(0.00011));
+        });
+    }
+
     private void QueueByFilter() =>
         Send(new JobQueuedV9
         {

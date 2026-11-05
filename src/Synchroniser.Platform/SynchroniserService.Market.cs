@@ -175,8 +175,24 @@ public partial class SynchroniserService
         if (doc.Asked is null) return;
         doc.Offer = null;
         doc.Model = null;
-        var prices = (JsonNode.Parse(doc.AcceptedJson ?? "[]") as JsonArray ?? []).OfType<JsonObject>().Select(a => a["price_per_second"]?.GetValue<double>()).OfType<double>().ToList();
-        if (prices.Count > 0) doc.PricePerSecond = prices.Max();
+        if (HighestAccepted(doc) is { } highest) doc.PricePerSecond = highest;
+    }
+
+    private static double? HighestAccepted(PlatformDoc doc) =>
+        (JsonNode.Parse(doc.AcceptedJson ?? "[]") as JsonArray ?? []).OfType<JsonObject>().Select(a => a["price_per_second"]?.GetValue<double>()).OfType<double>().DefaultIfEmpty().Max() is var max && max > 0 ? max : null;
+
+    /// <summary>
+    /// The receipt a requeue's JobQueued tells: the order on no card, whatever placement the document holds since, so a requeue delivered
+    /// again after the next placement is told as it was first told.
+    /// </summary>
+    private static JsonObject QueuedReceipt(PlatformDoc doc)
+    {
+        var receipt = Receipt(doc);
+        if (doc.Asked is null) return receipt;
+        receipt.Remove("offer");
+        receipt.Remove("model");
+        if (HighestAccepted(doc) is { } highest) receipt["price_per_second"] = highest;
+        return receipt;
     }
 
     private static bool EarlierAttempt(PlatformDoc doc, string nodeId) =>
@@ -307,7 +323,7 @@ public partial class SynchroniserService
         var queued = new JsonObject
         {
             ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
-            ["attempt"] = e.Attempt, ["reason"] = e.Reason, ["receipt"] = Receipt(doc)
+            ["attempt"] = e.Attempt, ["reason"] = e.Reason, ["receipt"] = QueuedReceipt(doc)
         };
         Ordered(queued, doc);
         if (doc.DiskBytes is { } disk) queued["disk_bytes"] = disk;
