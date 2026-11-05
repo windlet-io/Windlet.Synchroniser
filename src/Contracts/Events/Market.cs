@@ -246,6 +246,8 @@ public class AcceptedOffer
 {
     public string Offer { get; set; } = string.Empty;
     public double PricePerSecond { get; set; }
+    public string? Model { get; set; }
+    public List<string>? DeviceNames { get; set; }
 }
 
 /// <summary>One file the order's job moved into /land is stored on the account's storage (spec#218).</summary>
@@ -261,6 +263,15 @@ public class ResultLandedV1
 public class JobPlacedV2 : JobPlacedV1
 {
     public long DiskBytes { get; set; }
+}
+
+/// <summary>An order by an offer or a filter placed as one of the offers it accepts (spec#253): the offer, its model and the price it is billed at from here.</summary>
+public class JobPlacedV3 : JobPlacedV1
+{
+    public long? DiskBytes { get; set; }
+    public string Offer { get; set; } = string.Empty;
+    public string? Model { get; set; }
+    public double PricePerSecond { get; set; }
 }
 
 public class ResolvedInput

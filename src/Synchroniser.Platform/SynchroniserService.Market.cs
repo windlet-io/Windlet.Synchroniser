@@ -96,7 +96,11 @@ public partial class SynchroniserService
         e.PricePerSecond = accepted.Max(a => a.PricePerSecond);
         Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV9), e.DiskBytes, e.DiskBytes is null ? null : e.Inputs ?? [], e.ImageBytes, e.Network,
             e.Network is null ? null : e.Sites ?? [], e.Port, e.Endpoint, e.Land ? true : null,
-            asked, Flat.Json(accepted.Select(a => new JsonObject { ["offer"] = a.Offer, ["price_per_second"] = a.PricePerSecond }).ToList()));
+            asked, Flat.Json(accepted.Select(a => new JsonObject
+            {
+                ["offer"] = a.Offer, ["model"] = a.Model, ["price_per_second"] = a.PricePerSecond,
+                ["device_names"] = new JsonArray([.. (a.DeviceNames ?? []).Select(n => (JsonNode)JsonValue.Create(n)!)])
+            }).ToList()));
     }
 
     /// <summary>
@@ -147,6 +151,24 @@ public partial class SynchroniserService
             return Placed(doc, e, ctx);
         });
 
+    /// <summary>
+    /// An order by an offer or a filter placed as one of the offers it accepts (spec#253): its offer, its model and the price it is billed at
+    /// from here, which its receipt tells. An earlier attempt's placement, delivered again, changes none of them.
+    /// </summary>
+    private void HandleJobPlacedV3(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.JobPlacedV3>(data, metadata, (doc, e, ctx) =>
+        {
+            if (EarlierAttempt(doc, e.NodeId)) return null;
+            if (e.DiskBytes is { } disk) doc.DiskBytes = disk;
+            doc.Offer = Text(e.Offer);
+            doc.Model = Text(e.Model);
+            doc.PricePerSecond = e.PricePerSecond;
+            return Placed(doc, e, ctx);
+        });
+
+    private static bool EarlierAttempt(PlatformDoc doc, string nodeId) =>
+        doc.AttemptsJson is { } kept && JsonNode.Parse(kept)!.AsArray().OfType<JsonObject>().Any(a => a["node_id"]?.GetValue<string>() == nodeId);
+
     /// <summary>A placement on a node that failed the order since is an earlier attempt's, delivered again: not folded, nor told.</summary>
     /// <summary>What an order named, on every fact told of it: its size, or for an order by an offer or a filter (spec#252) what it asked for, never a null size.</summary>
     private static void Ordered(JsonObject data, PlatformDoc doc)
@@ -157,7 +179,7 @@ public partial class SynchroniserService
 
     private static (string Type, JsonObject Data, DateTime At)? Placed(PlatformDoc doc, Market.JobPlacedV1 e, EventContext ctx)
     {
-        if (doc.AttemptsJson is { } kept && JsonNode.Parse(kept)!.AsArray().OfType<JsonObject>().Any(a => a["node_id"]?.GetValue<string>() == e.NodeId)) return null;
+        if (EarlierAttempt(doc, e.NodeId)) return null;
         var at = At(e.PlacedAt, ctx);
         doc.NodeId = e.NodeId; doc.NodeName = e.Node; doc.NodeTenantId = Account(e.NodeTenantId); doc.Device = e.Device; doc.PlacedAt = at;
         var placed = new JsonObject
@@ -481,12 +503,25 @@ public partial class SynchroniserService
 
     /// <summary>
     /// The order's receipt: an order by size names its size, price and currency; one by an offer or a filter (spec#252) names what it
-    /// asked for and the offers it accepts at their queued prices, with the highest as its price until its placement sets one.
+    /// asked for and the offers it accepts at their queued prices (never the device names its cards are matched by), with the highest as its
+    /// price until its placement (spec#253) names the offer and model it was placed as and sets that offer's price.
     /// </summary>
     private static JsonObject Receipt(PlatformDoc doc)
     {
         if (doc.Asked is not { } asked) return new() { ["size"] = doc.Size, ["price_per_second"] = doc.PricePerSecond, ["currency"] = doc.Currency };
-        return new() { ["asked"] = asked, ["accepted"] = JsonNode.Parse(doc.AcceptedJson ?? "[]"), ["price_per_second"] = doc.PricePerSecond, ["currency"] = doc.Currency };
+        var accepted = new JsonArray([.. (JsonNode.Parse(doc.AcceptedJson ?? "[]") as JsonArray ?? []).OfType<JsonObject>().Select(a => (JsonNode)new JsonObject
+        {
+            ["offer"] = a["offer"]?.DeepClone(), ["model"] = a["model"]?.DeepClone(), ["price_per_second"] = a["price_per_second"]?.DeepClone()
+        })]);
+        var receipt = new JsonObject { ["asked"] = asked, ["accepted"] = accepted };
+        if (doc.Offer is { } offer)
+        {
+            receipt["offer"] = offer;
+            receipt["model"] = doc.Model;
+        }
+        receipt["price_per_second"] = doc.PricePerSecond;
+        receipt["currency"] = doc.Currency;
+        return receipt;
     }
 
     /// <summary>The ordering account's pages hear the order moved; so do the pages of the node's operator, whose get-node lists it.</summary>

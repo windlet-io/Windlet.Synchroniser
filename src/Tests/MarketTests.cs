@@ -615,18 +615,19 @@ public class MarketTests
         {
             TenantId = Orderer, Size = null!, Asked = "cuda-24gb", Image = "img", MemoryBytes = 25769803776, ComputeApi = "cuda", ComputeVersion = "12", HostMemoryBytes = 25769803776,
             DiskBytes = 53687091200, Currency = "EUR", QueuedAt = T0,
-            Accepted = [new AcceptedOffer { Offer = "rtx-3090", PricePerSecond = 0.00008 }, new AcceptedOffer { Offer = "rtx-5090", PricePerSecond = 0.00019 }]
+            Accepted = [new AcceptedOffer { Offer = "rtx-3090", PricePerSecond = 0.00008, Model = "RTX 3090", DeviceNames = ["NVIDIA GeForce RTX 3090"] }, new AcceptedOffer { Offer = "rtx-5090", PricePerSecond = 0.00019, Model = "RTX 5090", DeviceNames = ["NVIDIA GeForce RTX 5090"] }]
         }, OrderId, Orderer);
 
         Assert.Multiple(() =>
         {
             Assert.That((Order.Asked, Order.Size, Order.PricePerSecond, Order.DiskBytes, Order.HostMemoryBytes), Is.EqualTo(("cuda-24gb", (string?)null, (double?)0.00019, (long?)53687091200, (long?)25769803776)));
-            Assert.That(JsonNode.Parse(Order.AcceptedJson!)!.ToJsonString(), Is.EqualTo("""[{"offer":"rtx-3090","price_per_second":8E-05},{"offer":"rtx-5090","price_per_second":0.00019}]"""));
+            Assert.That(JsonNode.Parse(Order.AcceptedJson!)!.ToJsonString(), Is.EqualTo("""[{"offer":"rtx-3090","model":"RTX 3090","price_per_second":8E-05,"device_names":["NVIDIA GeForce RTX 3090"]},{"offer":"rtx-5090","model":"RTX 5090","price_per_second":0.00019,"device_names":["NVIDIA GeForce RTX 5090"]}]"""));
             var data = Told("JobQueued").Single().Envelope["data"]!.AsObject();
             Assert.That((data["asked"]!.GetValue<string>(), data.ContainsKey("size")), Is.EqualTo(("cuda-24gb", false)), "an order by a filter names no size");
             var receipt = data["receipt"]!.AsObject();
             Assert.That(receipt.Select(p => p.Key), Is.EqualTo(new[] { "asked", "accepted", "price_per_second", "currency" }));
-            Assert.That(receipt["accepted"]!.AsArray().Select(a => (a!["offer"]!.GetValue<string>(), a["price_per_second"]!.GetValue<double>())), Is.EqualTo(new[] { ("rtx-3090", 0.00008), ("rtx-5090", 0.00019) }));
+            Assert.That(receipt["accepted"]!.AsArray().Select(a => (a!["offer"]!.GetValue<string>(), a["model"]!.GetValue<string>(), a["price_per_second"]!.GetValue<double>())), Is.EqualTo(new[] { ("rtx-3090", "RTX 3090", 0.00008), ("rtx-5090", "RTX 5090", 0.00019) }));
+            Assert.That(data.ToJsonString(), Does.Not.Contain("NVIDIA"), "the device names its cards are matched by never reach the account");
         });
     }
 
@@ -647,6 +648,25 @@ public class MarketTests
         {
             Assert.That((placed["asked"]?.GetValue<string>(), placed.ContainsKey("size")), Is.EqualTo(("rtx-3090", false)), "placed as it was taken");
             Assert.That((requeued["attempt"]!.GetValue<int>(), requeued["asked"]?.GetValue<string>(), requeued.ContainsKey("size")), Is.EqualTo((2, "rtx-3090", false)), "requeued as it was taken");
+        });
+    }
+
+    [Test]
+    public void An_order_by_a_filter_placed_as_one_of_its_offers_takes_that_offers_price_and_names_it_on_its_receipt()
+    {
+        Send(new JobQueuedV9
+        {
+            TenantId = Orderer, Size = null!, Asked = "cuda-24gb", Image = "img", MemoryBytes = 25769803776, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0,
+            Accepted = [new AcceptedOffer { Offer = "rtx-3090", PricePerSecond = 0.00008, Model = "RTX 3090", DeviceNames = ["NVIDIA GeForce RTX 3090"] }, new AcceptedOffer { Offer = "rtx-4090", PricePerSecond = 0.00011, Model = "RTX 4090", DeviceNames = ["NVIDIA GeForce RTX 4090"] }]
+        }, OrderId, Orderer);
+        Send(new JobPlacedV3 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", Offer = "rtx-3090", Model = "RTX 3090", PricePerSecond = 0.00008, PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+
+        var receipt = Told("JobPlaced").Single(p => p.TenantId == Orderer).Envelope["data"]!["receipt"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.Offer, Order.Model, Order.PricePerSecond, Order.NodeId), Is.EqualTo(("rtx-3090", "RTX 3090", (double?)0.00008, NodeId)));
+            Assert.That(receipt.Select(p => p.Key), Is.EqualTo(new[] { "asked", "accepted", "offer", "model", "price_per_second", "currency" }));
+            Assert.That((receipt["offer"]!.GetValue<string>(), receipt["price_per_second"]!.GetValue<double>()), Is.EqualTo(("rtx-3090", 0.00008)), "the price set at placement");
         });
     }
 

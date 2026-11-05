@@ -217,8 +217,15 @@ public class PlatformDoc : IPartitionedDocument
     public string? Size { get; set; }
     /// <summary>The offer's or the filter's id an order by an offer or a filter asked for (spec#252); null on an order by size.</summary>
     public string? Asked { get; set; }
-    /// <summary>The offers it accepts, each at its price per second when it was queued, as JSON: <c>[{"offer","price_per_second"}]</c>; null on an order by size.</summary>
+    /// <summary>
+    /// The offers it accepts, each at its price per second when it was queued, as JSON: <c>[{"offer","model","price_per_second","device_names"}]</c>;
+    /// null on an order by size. The device names are what market-pm places it by (spec#253) and never reach a receipt.
+    /// </summary>
     public string? AcceptedJson { get; set; }
+    /// <summary>The accepted offer an order by an offer or a filter was placed as (spec#253); null until it is, and on an order by size.</summary>
+    public string? Offer { get; set; }
+    /// <summary>That offer's model's display name, as get-menu shows it.</summary>
+    public string? Model { get; set; }
     /// <summary>queued | pulling | running | ended.</summary>
     public string? Phase { get; set; }
     /// <summary>finished | failed | stopped | lost, once ended.</summary>
