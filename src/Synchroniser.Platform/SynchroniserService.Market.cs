@@ -131,8 +131,7 @@ public partial class SynchroniserService
             ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
             ["attempt"] = doc.Attempt, ["receipt"] = Receipt(doc)
         };
-        if (doc.Size is { } size) queued["size"] = size;
-        else queued["asked"] = doc.Asked;
+        Ordered(queued, doc);
         if (diskBytes is { } disk) queued["disk_bytes"] = disk;
         if (inputs is not null) queued["inputs"] = JsonNode.Parse(doc.InputsJson!);
         TellAccountStream(doc, "JobQueued", queued, at, toNode: false);
@@ -149,6 +148,13 @@ public partial class SynchroniserService
         });
 
     /// <summary>A placement on a node that failed the order since is an earlier attempt's, delivered again: not folded, nor told.</summary>
+    /// <summary>What an order named, on every fact told of it: its size, or for an order by an offer or a filter (spec#252) what it asked for, never a null size.</summary>
+    private static void Ordered(JsonObject data, PlatformDoc doc)
+    {
+        if (doc.Asked is { } asked) data["asked"] = asked;
+        else data["size"] = doc.Size;
+    }
+
     private static (string Type, JsonObject Data, DateTime At)? Placed(PlatformDoc doc, Market.JobPlacedV1 e, EventContext ctx)
     {
         if (doc.AttemptsJson is { } kept && JsonNode.Parse(kept)!.AsArray().OfType<JsonObject>().Any(a => a["node_id"]?.GetValue<string>() == e.NodeId)) return null;
@@ -157,9 +163,10 @@ public partial class SynchroniserService
         var placed = new JsonObject
         {
             ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = doc.NodeName, ["device"] = doc.Device, ["image"] = doc.Image,
-            ["args"] = JsonNode.Parse(doc.ArgsJson ?? "[]"), ["memory_bytes"] = doc.MemoryBytes, ["size"] = doc.Size,
+            ["args"] = JsonNode.Parse(doc.ArgsJson ?? "[]"), ["memory_bytes"] = doc.MemoryBytes,
             ["deadline_seconds"] = doc.DeadlineSeconds, ["receipt"] = Receipt(doc)
         };
+        Ordered(placed, doc);
         if (doc.HostMemoryBytes is { } floor) placed["host_memory_bytes"] = floor;
         if (doc.DiskBytes is { } disk) placed["disk_bytes"] = disk;
         if (doc.Network is { } network) placed["network"] = network;
@@ -263,9 +270,10 @@ public partial class SynchroniserService
             told.Add(new(operatorAccount, Envelope("JobStopping", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = attempt["node"]?.GetValue<string>(), ["reason"] = e.Reason }, doc.Id, at, e.NodeId, nodeOnly: true)));
         var queued = new JsonObject
         {
-            ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["size"] = doc.Size, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
+            ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
             ["attempt"] = e.Attempt, ["reason"] = e.Reason, ["receipt"] = Receipt(doc)
         };
+        Ordered(queued, doc);
         if (doc.DiskBytes is { } disk) queued["disk_bytes"] = disk;
         var admin = AdminCopy(doc, "JobQueued", queued, at);
         admin.Envelope["data"]!["node_id"] = e.NodeId;

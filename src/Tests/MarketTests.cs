@@ -631,6 +631,26 @@ public class MarketTests
     }
 
     [Test]
+    public void An_order_by_an_offer_is_placed_and_requeued_naming_what_it_asked_for_and_no_size()
+    {
+        Send(new JobQueuedV9
+        {
+            TenantId = Orderer, Size = null!, Asked = "rtx-3090", Image = "img", MemoryBytes = 25769803776, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0,
+            Accepted = [new AcceptedOffer { Offer = "rtx-3090", PricePerSecond = 0.00008 }]
+        }, OrderId, Orderer);
+        Place();
+        Send(new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was stopped by its owner", Attempt = 2, RequeuedAt = T0.AddSeconds(20) }, OrderId, Orderer, T0.AddSeconds(20));
+
+        var placed = Told("JobPlaced").Single(p => p.TenantId == Orderer).Envelope["data"]!.AsObject();
+        var requeued = Told("JobQueued").Last().Envelope["data"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That((placed["asked"]?.GetValue<string>(), placed.ContainsKey("size")), Is.EqualTo(("rtx-3090", false)), "placed as it was taken");
+            Assert.That((requeued["attempt"]!.GetValue<int>(), requeued["asked"]?.GetValue<string>(), requeued.ContainsKey("size")), Is.EqualTo((2, "rtx-3090", false)), "requeued as it was taken");
+        });
+    }
+
+    [Test]
     public void An_order_by_size_keeps_its_receipt_as_it_was()
     {
         Queue();
