@@ -65,6 +65,29 @@ public class TenantSettingTests
     }
 
     [Test]
+    public void An_accounts_own_value_of_a_platform_setting_an_administrator_set_is_told_on_the_admin_feed_as_a_setting()
+    {
+        var changes = new FakeChangeStream();
+        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        sut.StartLiveProcessing();
+        var evt = new TenantSettingSetV1 { Name = "registry.quota_bytes", Value = "107374182400", SetAt = T0 };
+        var (data, meta) = Events.Of(evt, Tenant, Tenant, T0, new Dictionary<string, string> { ["sender-id"] = "admin-1", ["sender-kind"] = "admin" });
+        sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
+
+        var told = changes.Appended.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AccountSettingSet"), "spec#148 slice 2");
+            Assert.That(told.TenantId, Is.EqualTo(SynchroniserService.AdminFeed));
+            Assert.That(told.Envelope["data"]!["account"]!.GetValue<string>(), Is.EqualTo(Tenant));
+            Assert.That(told.Envelope["data"]!["name"]!.GetValue<string>(), Is.EqualTo("registry.quota_bytes"));
+            Assert.That(told.Envelope["data"]!["value"]!.GetValue<string>(), Is.EqualTo("107374182400"));
+            Assert.That(told.Envelope["data"]!["set_by"]!.GetValue<string>(), Is.EqualTo("admin-1"));
+        });
+        Assert.That(_store[SynchroniserService.TenantSettingId("registry.quota_bytes"), Tenant].SettingValue, Is.EqualTo("107374182400"));
+    }
+
+    [Test]
     public void A_setting_that_is_no_price_tells_the_admin_feed_nothing()
     {
         var changes = new FakeChangeStream();
