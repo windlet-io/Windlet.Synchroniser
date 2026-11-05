@@ -686,4 +686,41 @@ public class MarketTests
 
         Assert.That(_store.TryGet(OrderId, Orderer, out _), Is.False);
     }
+
+    [Test]
+    public void An_order_by_a_filter_requeued_off_its_card_names_no_offer_and_is_priced_at_the_highest_accepted_again()
+    {
+        QueueByFilter();
+        Send(new JobPlacedV3 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", Offer = "rtx-3090", Model = "RTX 3090", PricePerSecond = 0.00008, PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+        Send(new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was restarted", Attempt = 2, RequeuedAt = T0.AddSeconds(20) }, OrderId, Orderer, T0.AddSeconds(20));
+
+        var receipt = Told("JobQueued").Last().Envelope["data"]!["receipt"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.Offer, Order.Model, Order.PricePerSecond), Is.EqualTo(((string?)null, (string?)null, (double?)0.00011)));
+            Assert.That(receipt.Select(p => p.Key), Is.EqualTo(new[] { "asked", "accepted", "price_per_second", "currency" }), "queued again, on no card");
+            Assert.That(receipt["price_per_second"]!.GetValue<double>(), Is.EqualTo(0.00011), "the highest accepted until it is placed again");
+        });
+    }
+
+    [Test]
+    public void Another_accounts_node_is_told_the_offer_an_order_was_placed_as_and_not_the_others_it_accepts()
+    {
+        QueueByFilter();
+        Send(new JobPlacedV3 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Host, Device = "gpu-0", Offer = "rtx-3090", Model = "RTX 3090", PricePerSecond = 0.00008, PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+
+        var receipt = Told("JobPlaced").Single(p => p.TenantId == Host).Envelope["data"]!["receipt"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That(receipt.Select(p => p.Key), Is.EqualTo(new[] { "asked", "offer", "model", "price_per_second", "currency" }));
+            Assert.That(receipt.ToJsonString(), Does.Not.Contain("rtx-4090"));
+        });
+    }
+
+    private void QueueByFilter() =>
+        Send(new JobQueuedV9
+        {
+            TenantId = Orderer, Size = null!, Asked = "cuda-24gb", Image = "img", MemoryBytes = 25769803776, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0,
+            Accepted = [new AcceptedOffer { Offer = "rtx-3090", PricePerSecond = 0.00008, Model = "RTX 3090", DeviceNames = ["NVIDIA GeForce RTX 3090"] }, new AcceptedOffer { Offer = "rtx-4090", PricePerSecond = 0.00011, Model = "RTX 4090", DeviceNames = ["NVIDIA GeForce RTX 4090"] }]
+        }, OrderId, Orderer);
 }

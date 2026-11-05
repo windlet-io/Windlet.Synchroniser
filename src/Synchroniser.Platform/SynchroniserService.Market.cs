@@ -166,6 +166,19 @@ public partial class SynchroniserService
             return Placed(doc, e, ctx);
         });
 
+    /// <summary>
+    /// An order by an offer or a filter queued again is on no card: it names no offer or model, and is priced at the highest offer it
+    /// accepts again, as when it was queued, until its next placement sets one (spec#253).
+    /// </summary>
+    private static void Unplaced(PlatformDoc doc)
+    {
+        if (doc.Asked is null) return;
+        doc.Offer = null;
+        doc.Model = null;
+        var prices = (JsonNode.Parse(doc.AcceptedJson ?? "[]") as JsonArray ?? []).OfType<JsonObject>().Select(a => a["price_per_second"]?.GetValue<double>()).OfType<double>().ToList();
+        if (prices.Count > 0) doc.PricePerSecond = prices.Max();
+    }
+
     private static bool EarlierAttempt(PlatformDoc doc, string nodeId) =>
         doc.AttemptsJson is { } kept && JsonNode.Parse(kept)!.AsArray().OfType<JsonObject>().Any(a => a["node_id"]?.GetValue<string>() == nodeId);
 
@@ -277,6 +290,7 @@ public partial class SynchroniserService
             doc.AttemptsJson = attempts.ToJsonString();
             doc.Phase = OrderPhases.Queued; doc.Attempt = e.Attempt; doc.RequeuedAt = at; doc.Applies = at;
             doc.NodeId = null; doc.NodeName = null; doc.NodeTenantId = null; doc.Device = null; doc.PlacedAt = null; doc.StoppingSince = null;
+            Unplaced(doc);
             Indexer.Index(doc, account);
             TellOrder(doc, nameof(Market.JobRequeuedV1));
             if (attempt["node_tenant_id"]?.GetValue<string>() is { Length: > 0 } left && left != account)
@@ -548,6 +562,8 @@ public partial class SynchroniserService
         var sameAccount = node is not null && order.NodeTenantId == order.TenantId;
         var foreign = order.NodeTenantId is { Length: > 0 } && order.NodeTenantId != order.TenantId;
         var nodeCopy = foreign && node is not null ? (JsonObject)data.DeepClone() : null;
+        // Another account's node is told the offer its card was placed as, never the others the order accepts nor their prices.
+        if (nodeCopy?["receipt"] is JsonObject receipt) receipt.Remove("accepted");
         if (foreign) Opaque(data);
         // Both copies in one append: the checkpoint moves past the event only once the broker holds both.
         List<AccountEvent> told = [new(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false))];
