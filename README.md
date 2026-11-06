@@ -8,7 +8,7 @@ KurrentDB and nothing else; this service subscribes to `$all` filtered on the st
 ONE flat Elasticsearch document class in ONE index every account shares, and Windlet.Api's data reader answers the UI's and
 the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command.
 Right after a projection lands it tells the account's open pages what changed over a SignalR hub (`/synchub`, one group per
-account), so a page re-reads, and it tells the market's facts, as the account's events, on a RabbitMQ stream
+account), so a page re-reads, and it tells the market's facts and a change to the account itself (`AccountChanged`), as the account's events, on a RabbitMQ stream
 (`windlet-changes`, behavioralstate/spec#124) that Windlet.Api serves as the account's event stream.
 
 It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its presence
@@ -24,7 +24,7 @@ KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServic
                                    │   AccountChanged · RegistrationChanged · SupportMessageChanged · OrderChanged · NodeChanged · StorageChanged
                                    │   (ids + status + event name, never data)
                                    └─▶ IChangeStream ──▶ RabbitMQ stream windlet-changes ──▶ Windlet.Api's /events/stream
-                                       the market's facts as CloudEvents, one message per account that reads it
+                                       the market's facts and AccountChanged as CloudEvents, one message per account that reads it
 ```
 
 ## The hub: what the UI is told
@@ -49,7 +49,7 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 
 | Message | Told to | When |
 |---|---|---|
-| `AccountChanged` | the account | onboarded, billing identity set, key issued, key revoked, handed over, closed |
+| `AccountChanged` | the account | onboarded, billing identity set, key issued, key revoked, a setting (never a `price.` one) or a model provider key set or cleared, handed over, closed; told on the change stream too (spec#246) |
 | `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable | a workspace opened, an invitation made, answered or withdrawn, its email sent or refused, a member joined, removed or gone, a hand-over, a close |
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread, or what came of an answer's email |

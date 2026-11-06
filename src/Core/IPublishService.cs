@@ -21,7 +21,7 @@ public abstract class ChangeMessage
     public DateTime Applies { get; set; }
 }
 
-/// <summary>The account changed: onboarded, its billing identity set, a key issued, closed. The page re-reads get-account.</summary>
+/// <summary>The account changed: onboarded, its billing identity set, a key issued or revoked, a setting or a model provider key set or cleared, handed over, closed, forgotten. Told on its change stream too (spec#246).</summary>
 public class AccountChanged : ChangeMessage
 {
 }
