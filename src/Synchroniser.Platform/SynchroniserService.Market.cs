@@ -129,7 +129,7 @@ public partial class SynchroniserService
             Asked = asked, AcceptedJson = acceptedJson
         };
         Indexer.Index(doc, account);
-        TellOrder(doc, eventName);
+        var operatorTold = TellOrder(doc, eventName);
         var queued = new JsonObject
         {
             ["order"] = doc.Id, ["cloud"] = doc.Cloud, ["image"] = doc.Image, ["deadline_seconds"] = doc.DeadlineSeconds,
@@ -138,7 +138,7 @@ public partial class SynchroniserService
         Ordered(queued, doc);
         if (diskBytes is { } disk) queued["disk_bytes"] = disk;
         if (inputs is not null) queued["inputs"] = JsonNode.Parse(doc.InputsJson!);
-        TellAccountStream(doc, "JobQueued", queued, at, toNode: false);
+        TellAccountStream(doc, "JobQueued", queued, at, toNode: false, operatorTold);
     }
 
     private void HandleJobPlacedV1(JsonElement data, JsonElement metadata) =>
@@ -318,6 +318,9 @@ public partial class SynchroniserService
             return;
         }
         List<AccountEvent> told = [];
+        // The operator whose node the order left re-reads get-node, which no longer lists it; told from the attempt kept, a replay too.
+        if (attempt["node_tenant_id"]?.GetValue<string>() is { Length: > 0 } leftAccount && leftAccount != account && attempt["node_id"]?.GetValue<string>() is { Length: > 0 } leftNode)
+            told.Add(OperatorNodeChangedOn(leftAccount, leftNode, attempt["node"]?.GetValue<string>(), nameof(Market.JobRequeuedV1), at));
         if (attempt["node_tenant_id"]?.GetValue<string>() is { Length: > 0 } operatorAccount)
             told.Add(new(operatorAccount, Envelope("JobStopping", new JsonObject { ["job"] = doc.Id, ["order"] = doc.Id, ["peer"] = attempt["node"]?.GetValue<string>(), ["reason"] = e.Reason }, doc.Id, at, e.NodeId, nodeOnly: true)));
         var queued = new JsonObject
@@ -410,8 +413,12 @@ public partial class SynchroniserService
         ExpectOutput(doc, wasEnded, factData?["output_follows"] is JsonValue follows && follows.TryGetValue<bool>(out var says) && says);
         doc.Applies = at;
         Indexer.Index(doc, account);
-        TellOrder(doc, nameof(Market.NodeFactReportedV1));
-        if (fact is null) return;
+        var operatorTold = TellOrder(doc, nameof(Market.NodeFactReportedV1));
+        if (fact is null)
+        {
+            _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.NodeFactReportedV1)), .. operatorTold]);
+            return;
+        }
         var envelope = (JsonObject)fact.DeepClone();
         envelope.Remove("id");
         envelope.Remove(AudienceAttribute);
@@ -428,7 +435,7 @@ public partial class SynchroniserService
             envelope["source"] = NodeSource;
             if (envelope["data"] is JsonObject told) Opaque(told);
         }
-        _changes.Append(Recorded, [new AccountEvent(account, envelope), new AccountEvent(AdminFeed, admin)]);
+        _changes.Append(Recorded, [new AccountEvent(account, envelope), new AccountEvent(AdminFeed, admin), .. operatorTold]);
     }
 
     /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
@@ -440,8 +447,7 @@ public partial class SynchroniserService
         if (apply(doc, data.ToEvent<TEvent>(), ctx) is not var (type, told, at)) return;
         doc.Applies = at;
         Indexer.Index(doc, account);
-        TellOrder(doc, typeof(TEvent).Name);
-        TellAccountStream(doc, type, told, at, toNode);
+        TellAccountStream(doc, type, told, at, toNode, TellOrder(doc, typeof(TEvent).Name));
     }
 
     private static void ExpectOutput(PlatformDoc doc, bool wasEnded, bool followsAFailure = false)
@@ -459,7 +465,7 @@ public partial class SynchroniserService
         doc.ResolvedInputsJson = Flat.Json(e.Inputs ?? []);
         doc.Applies = At(e.ResolvedAt, ctx);
         Indexer.Index(doc, account);
-        TellOrder(doc, nameof(Market.InputsResolvedV1));
+        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.InputsResolvedV1)), .. TellOrder(doc, nameof(Market.InputsResolvedV1))]);
     }
 
     private void HandleOutputsStoredV1(JsonElement data, JsonElement metadata) =>
@@ -491,7 +497,7 @@ public partial class SynchroniserService
         doc.OutputFilesJson = Flat.Json(held.Take(e.From).Concat(e.Files ?? []).ToList());
         doc.Applies = At(e.ListedAt, ctx);
         Indexer.Index(doc, account);
-        TellOrder(doc, nameof(Market.OutputListedV1));
+        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OutputListedV1)), .. TellOrder(doc, nameof(Market.OutputListedV1))]);
     }
 
     private void HandleOutputFailedV1(JsonElement data, JsonElement metadata) =>
@@ -554,24 +560,44 @@ public partial class SynchroniserService
         return receipt;
     }
 
-    /// <summary>The ordering account's pages hear the order moved; so do the pages of the node's operator, whose get-node lists it.</summary>
-    private void TellOrder(PlatformDoc doc, string eventName)
+    /// <summary>
+    /// The ordering account's pages hear the order moved; so do the pages of the node's operator, whose get-node lists it. Returned:
+    /// what the change stream tells that operator, for the caller's one append, when the node is another account's (a node of the
+    /// orderer's own account is told the order's facts themselves), but for its metering: the operator is never told what the
+    /// renter was billed.
+    /// </summary>
+    private AccountEvent[] TellOrder(PlatformDoc doc, string eventName)
     {
         var account = doc.TenantId!;
         // The API reads an order by a search, which lags a write by a refresh: searchable before anyone is told, so a node that
         // hears JobPlaced and reports at once finds its order placed, and a reader told it ended reads it ended.
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         _publisherService.PublishToTenant(account, new OrderChanged { TenantId = account, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
-        if (doc.NodeTenantId is { Length: > 0 } operatorAccount && operatorAccount != account)
-            _publisherService.PublishToTenant(operatorAccount, new OrderChanged { TenantId = operatorAccount, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
+        if (doc.NodeTenantId is not { Length: > 0 } operatorAccount || operatorAccount == account) return [];
+        _publisherService.PublishToTenant(operatorAccount, new OrderChanged { TenantId = operatorAccount, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
+        return doc.NodeId is { Length: > 0 } node && eventName != nameof(Market.RunMeteredV1) ? [OperatorNodeChangedOn(operatorAccount, node, doc.NodeName, eventName, doc.Applies)] : [];
     }
+
+    /// <summary>
+    /// <c>OrderChanged</c> on the ordering account's stream (spec#246) for a fold that tells no fact of its own (its inputs resolved,
+    /// its output's list grown): the order's id and the event's name, never its data; the page and the agent re-read get-order.
+    /// </summary>
+    public static AccountEvent OrderChangedOn(PlatformDoc order, string eventName) =>
+        new(order.TenantId!, Envelope("OrderChanged", new JsonObject { ["order"] = order.Id, ["event"] = Unversioned(eventName) }, order.Id, order.Applies, node: null, nodeOnly: false));
+
+    /// <summary>
+    /// <c>NodeChanged</c> on the stream of the account whose node another account's order moved on (spec#246): the node's name and
+    /// the event's name, correlated by the node's id, never the order nor its account; the operator's page re-reads get-node.
+    /// </summary>
+    public static AccountEvent OperatorNodeChangedOn(string operatorAccount, string node, string? name, string eventName, DateTime at) =>
+        new(operatorAccount, Envelope("NodeChanged", new JsonObject { ["node"] = name, ["event"] = Unversioned(eventName) }, node, at, node: null, nodeOnly: false));
 
     /// <summary>
     /// One of the platform's own facts on the ordering account's stream; with <paramref name="toNode"/>, addressed to the node the
     /// order is placed on: by its id there when the node is that account's own, else in a copy on the node's account kept to it,
     /// and the orderer's copy names neither that node nor its device.
     /// </summary>
-    private void TellAccountStream(PlatformDoc order, string type, JsonObject data, DateTime at, bool toNode)
+    private void TellAccountStream(PlatformDoc order, string type, JsonObject data, DateTime at, bool toNode, AccountEvent[] operatorTold)
     {
         var admin = AdminCopy(order, type, data, at);
         var node = toNode ? order.NodeId : null;
@@ -586,6 +612,7 @@ public partial class SynchroniserService
         if (nodeCopy is not null)
             told.Add(new(order.NodeTenantId!, Envelope(type, nodeCopy, order.Id, at, node, nodeOnly: true)));
         told.Add(admin);
+        told.AddRange(operatorTold);
         _changes.Append(Recorded, told);
     }
 

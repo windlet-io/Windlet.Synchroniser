@@ -377,6 +377,10 @@ public class PlatformTests
 
         Assert.That(Told<RegistrationChanged>().Select(t => (t.TenantId, t.Message.Status)), Is.EqualTo(new[] { (Tenant, "approved"), (Tenant, "claimed") }));
         Assert.That(System.Text.Json.JsonSerializer.Serialize(_hub.Told.Select(t => t.Message).ToList<object>()), Does.Not.Contain(deviceCode).And.Not.Contain("7HGDC6W7"));
+        var told = _stream.Appended.Where(a => a.Envelope["type"]!.GetValue<string>() == "RegistrationChanged").ToList();
+        Assert.That(told.Select(t => (t.TenantId, t.Envelope["correlationid"]!.GetValue<string>(), t.Envelope["data"]!["status"]!.GetValue<string>(), t.Envelope["data"]!["agent"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Tenant, Tenant, "approved", "agent"), (Tenant, Tenant, "claimed", "agent") }), "the approving page follows its agent by the label it showed");
+        Assert.That(string.Join("", told.Select(t => t.Envelope.ToJsonString())), Does.Not.Contain(deviceCode).And.Not.Contain("7HGDC6W7"));
     }
 
     [Test]

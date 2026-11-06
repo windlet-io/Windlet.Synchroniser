@@ -82,6 +82,8 @@ public class StorageTests
             Assert.That(Told("JobQueued").Single().Envelope["data"]!["inputs"]!.AsArray(), Has.Count.EqualTo(2));
             Assert.That(Told("JobPlaced").Select(p => p.Envelope["data"]!["disk_bytes"]!.GetValue<long>()), Is.All.EqualTo(107374182400L));
             Assert.That(_stream.Appended.Select(a => a.Envelope["type"]!.GetValue<string>()), Does.Not.Contain("InputsResolved"));
+            Assert.That(Told("OrderChanged").Single().Envelope["data"]!.AsObject().Select(p => (p.Key, p.Value!.GetValue<string>())), Is.EqualTo(new[] { ("order", OrderId), ("event", "InputsResolved") }),
+                "the page re-reads get-order: the order and the event's name, never what resolved");
         });
     }
 
@@ -299,6 +301,7 @@ public class StorageTests
             var told = Told("OutputsStored").Single().Envelope["data"]!;
             Assert.That((told["order"]!.GetValue<string>(), told["bytes"]!.GetValue<long>(), told["files"]!.AsArray().Count, told["files_truncated"]!.GetValue<bool>(), told["seconds"]!.GetValue<int>()), Is.EqualTo((OrderId, 4096L, 1, true, 12)), "the told list is cut: one of two");
             Assert.That(_stream.Appended.Select(a => a.Envelope["type"]!.GetValue<string>()), Does.Not.Contain("OutputListed"));
+            Assert.That(Told("OrderChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OutputListed"), "the page re-reads the grown list");
             Assert.That(told["files"]![0]!.AsObject().Select(p => p.Key), Is.EqualTo(new[] { "path", "bytes" }));
             var admin = _stream.Appended.Single(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == "OutputsStored").Envelope["data"]!.AsObject();
             Assert.That(admin.ContainsKey("files"), Is.False, "an admin copy names no renter's path");
@@ -345,5 +348,9 @@ public class StorageTests
 
         Send(new ObjectDeletedV1 { Key = "data/a.csv", Bytes = 400, DeletedAt = T0.AddSeconds(2) }, Orderer, Orderer, T0.AddSeconds(2));
         Assert.That(_store.OfType(DocTypes.StorageObject), Is.Empty);
+        var told = Told("StorageChanged");
+        Assert.That(told.Select(t => (t.TenantId, t.Envelope["correlationid"]!.GetValue<string>(), t.Envelope["data"]!["event"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Orderer, Orderer, "ObjectStored"), (Orderer, Orderer, "ObjectStored"), (Orderer, Orderer, "ObjectDeleted") }), "the agent re-reads get-storage");
+        Assert.That(told.Select(t => t.Envelope.ToJsonString()), Is.All.Not.Contain("data/a.csv"), "never the object's key");
     }
 }

@@ -311,11 +311,27 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
 
     private static string ObjectId(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
 
+    /// <summary>
+    /// The account's storage changed: its hub group told, and its stream as <c>StorageChanged</c> (spec#246), the event's name and
+    /// when, never the object's key; the agent re-reads get-storage.
+    /// </summary>
     private void TellStorage(string account, string eventName, DateTime applies)
     {
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         _publisherService.PublishToTenant(account, new StorageChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);
+        _changes.Append(Recorded, [StorageChangedOn(account, eventName, applies)]);
     }
+
+    public static AccountEvent StorageChangedOn(string account, string eventName, DateTime applies) =>
+        new(account, Envelope("StorageChanged", new JsonObject { ["event"] = Unversioned(eventName) }, account, applies, node: null, nodeOnly: false));
+
+    /// <summary>
+    /// <c>RegistrationChanged</c> on the deciding account's stream (spec#246): the registration's status, the label the agent gave
+    /// itself (what the approving page showed the person) and the event's name, correlated by the account; never the
+    /// registration's id, which is its device code, nor the code the agent showed.
+    /// </summary>
+    public static AccountEvent RegistrationChangedOn(string account, PlatformDoc registration, string eventName) =>
+        new(account, Envelope("RegistrationChanged", new JsonObject { ["status"] = registration.Status, ["agent"] = registration.AgentLabel, ["event"] = Unversioned(eventName) }, account, registration.Applies, node: null, nodeOnly: false));
 
     /// <summary>A forgotten account's documents are gone: its open pages hear it, as of any other change.</summary>
     protected override void HandleTenantForgottenV1(JsonElement data, JsonElement metadata)
@@ -518,7 +534,10 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Index(doc, PlatformTenantId);
         // The account that decided hears it, without the registration's id (its device code); an administrator's has no account.
         if (docType == DocTypes.Registration && doc.TenantId is { Length: > 0 } account)
+        {
             _publisherService.PublishToTenant(account, new RegistrationChanged { TenantId = account, Status = doc.Status ?? string.Empty, Event = typeof(TEvent).Name, Applies = doc.Applies }, LiveProcessingStarted);
+            _changes.Append(Recorded, [RegistrationChangedOn(account, doc, typeof(TEvent).Name)]);
+        }
     }
 
     /// <summary>The administrator's document is born with their first key and kept after: one key, the newest hash.</summary>

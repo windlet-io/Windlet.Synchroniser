@@ -205,10 +205,54 @@ public class MarketTests
         _store.MadeSearchable.Clear();
         Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
 
-        Assert.That(searchableWhenTold.Select(t => t.Type), Is.EqualTo(new[] { "JobQueued", "JobPlaced", "JobPlaced", "JobStarted", "NodeChanged", "NodeStateChanged" }));
-        Assert.That(searchableWhenTold[4].Searchable, Does.Contain(Host), "the node's key, searchable before the account re-reads it");
-        Assert.That(searchableWhenTold.Take(4).All(t => t.Searchable.Contains(Orderer)), Is.True, "a node that hears JobPlaced finds its order placed");
+        Assert.That(searchableWhenTold.Select(t => t.Type), Is.EqualTo(new[] { "JobQueued", "JobPlaced", "JobPlaced", "NodeChanged", "JobStarted", "NodeChanged", "NodeChanged", "NodeStateChanged" }));
+        Assert.That(searchableWhenTold[6].Searchable, Does.Contain(Host), "the node's key, searchable before the account re-reads it");
+        Assert.That(searchableWhenTold.Take(6).All(t => t.Searchable.Contains(Orderer)), Is.True, "a node that hears JobPlaced finds its order placed");
         Assert.That(searchableWhenTold.Last().Searchable, Does.Contain(Host), "the node's state, searchable before it is told");
+    }
+
+    [Test]
+    public void An_order_moving_on_another_accounts_node_tells_its_operator_NodeChanged_by_the_node_never_the_order_nor_its_metering()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-1");
+        Metered(60, 60, "interval", 24000, T0.AddSeconds(65));
+        Send(new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was stopped by its owner", Attempt = 2, RequeuedAt = T0.AddSeconds(90) }, OrderId, Orderer, T0.AddSeconds(90));
+
+        var told = _stream.Appended.Where(a => a.TenantId == Host && a.Envelope["type"]!.GetValue<string>() == "NodeChanged").Select(a => a.Envelope).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(told.Select(e => e["data"]!["event"]!.GetValue<string>()), Is.EqualTo(new[] { "JobPlaced", "NodeFactReported", "JobRequeued" }), "placed, started and left; never metered");
+            Assert.That(told.Select(e => e["correlationid"]!.GetValue<string>()), Is.All.EqualTo(NodeId));
+            Assert.That(told.Select(e => e["data"]!["node"]!.GetValue<string>()), Is.All.EqualTo("lab-a"));
+            Assert.That(told.Select(e => e.ToJsonString()), Is.All.Not.Contain(OrderId).And.All.Not.Contain(Orderer), "neither the order nor its account");
+            Assert.That(told.Select(e => (e["windletnode"], e["windletaudience"])), Is.All.EqualTo(((JsonNode?)null, (JsonNode?)null)), "the operator's person reads it, not the node");
+        });
+    }
+
+    [Test]
+    public void An_order_on_the_accounts_own_node_tells_no_operator_NodeChanged()
+    {
+        Queue();
+        Place(nodeTenant: Orderer);
+        Fact("JobStarted", "f-1");
+
+        Assert.That(Told("NodeChanged"), Is.Empty, "the account reads the order's facts themselves");
+    }
+
+    [Test]
+    public void A_node_fact_that_is_no_CloudEvent_tells_the_orderer_OrderChanged_and_the_operator_NodeChanged_in_one_append()
+    {
+        Queue();
+        Place();
+        _stream.Appended.Clear();
+        _stream.Positions.Clear();
+        Send(new NodeFactReportedV1 { NodeId = NodeId, FactId = "f-9", FactType = "JobStarted", Fact = "not json", ReportedAt = T0.AddSeconds(5) }, OrderId, Orderer, T0.AddSeconds(5));
+
+        Assert.That(_stream.Appended.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>())), Is.EqualTo(new[] { (Orderer, "OrderChanged"), (Host, "NodeChanged") }));
+        Assert.That(_stream.Positions, Has.Count.EqualTo(1));
+        Assert.That(Told("OrderChanged").Single().Envelope["data"]!.AsObject().Select(p => (p.Key, p.Value!.GetValue<string>())), Is.EqualTo(new[] { ("order", OrderId), ("event", "NodeFactReported") }));
     }
 
     [Test]
@@ -597,7 +641,7 @@ public class MarketTests
             Is.EqualTo(new[]
             {
                 (Orderer, "JobQueued"), (SynchroniserService.AdminFeed, "JobQueued"), (Host, "NodeChanged"), (SynchroniserService.AdminFeed, "NodeRegistered"),
-                (Orderer, "JobPlaced"), (Host, "JobPlaced"), (SynchroniserService.AdminFeed, "JobPlaced"),
+                (Orderer, "JobPlaced"), (Host, "JobPlaced"), (SynchroniserService.AdminFeed, "JobPlaced"), (Host, "NodeChanged"),
                 (Host, "NodeStateChanged"), (SynchroniserService.AdminFeed, "NodeStateChanged")
             }), "the placement's copies go in the one append, the admin feed's last");
         Assert.That(hub.Told.All(t => !t.Live), Is.True);

@@ -51,11 +51,11 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 |---|---|---|
 | `AccountChanged` | the account | onboarded, billing identity set, key issued, key revoked, a setting (never a `price.` one) or a model provider key set or cleared, its cash moved, handed over, closed; told on the change stream too (spec#246), but for its cash, whose own facts go there instead |
 | `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable; told on the change stream too (spec#246) | a workspace opened, an invitation made, answered or withdrawn, its email sent or refused, a member joined, removed or gone, a hand-over, a close |
-| `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
+| `RegistrationChanged` (`status`) | the account that decided; told on the change stream too (spec#246) | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread, or what came of an answer's email |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
-| `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's | queued, placed, the inputs resolved, a stop asked, pulling, the fetch told, started, ended, an output stored, listed, failed or forgotten |
-| `StorageChanged` | the account | an object stored or deleted (`ObjectStoredV1`, `ObjectDeletedV1`); the page re-reads get-storage |
+| `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's; on the change stream as the order's facts, `OrderChanged` where it has none and `NodeChanged` to the operator (spec#246) | queued, placed, the inputs resolved, a stop asked, pulling, the fetch told, started, ended, an output stored, listed, failed or forgotten |
+| `StorageChanged` | the account; told on the change stream too (spec#246) | an object stored or deleted (`ObjectStoredV1`, `ObjectDeletedV1`); the page re-reads get-storage |
 | `NodeChanged` (`node` name, `state`) | the operator | registered, key replaced or revoked, onboarding started, onboarded, opened, closed, retired, up, lost |
 
 Settings: `AllowedOrigins` (the site's
@@ -133,7 +133,15 @@ invited alone are not told. A change
 to one of the account's nodes but its state (registered, a key replaced or revoked, onboarding started, onboarded, opened,
 closed, retired) is told to the node's account as `NodeChanged` (`node`, its name, and `event`, the event's name without its
 version, correlated by the node's id; never its key's hash or label, never addressed to the node), so its host pages re-read;
-its state is `NodeStateChanged`, above. Every one of the market's facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
+its state is `NodeStateChanged`, above. When another account's order moves on the node (placed, a node fact, a stop, an end,
+requeued off it; never its metering), the node's account is told `NodeChanged` too, in the order's append, with the order's
+event: neither the order nor its account, since the node's own copy is kept to the node and its person re-reads get-node. A
+fold of an order that tells no fact of its own (`InputsResolvedV1`, `OutputListedV1`, a node fact that is no CloudEvent) tells
+the ordering account `OrderChanged` (`order`, `event`, correlated by the order), so its order page and its agent re-read
+get-order. An agent's registration approved, denied or claimed tells the account that decided `RegistrationChanged` (`status`,
+`agent`, the label it gave itself, and `event`, correlated by the account; never the registration's id, its device code, nor the
+code it showed), so the approving page sees the agent take its key; an object stored or deleted tells the account
+`StorageChanged` (`event`, correlated by the account; never the object's key), so its agent re-reads get-storage. Every one of the market's facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
 feed Windlet.Api's admin lane reads): source `io.windlet.platform`, the data as it was before another account's node was made
 opaque, with `account` (the ordering account) and `node_id` (once placed) added and `args` never present, and no `windletnode` or
 `windletaudience`. `NodeStateChanged` on it carries `node_id` too, for every node whatever its account, and `NodeRegistered`
