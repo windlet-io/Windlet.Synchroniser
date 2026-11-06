@@ -310,6 +310,7 @@ public class WorkspaceProjectionTests
     {
         var (stream, sut) = WithStream();
         sut.StartLiveProcessing();
+        _store.Index(new PlatformDoc { Id = "luca", DocType = DocTypes.Account, TenantId = "luca", Email = "luca@example.com" }, "luca");
         var (data, metadata) = Events.Of(new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, Workspace, Workspace, T0);
         sut.ProcessEventAppeared(nameof(WorkspaceCreatedV1), data, metadata);
         (data, metadata) = Events.Of(new MemberInvitedV1 { InvitationId = Invitation, Email = "luca@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, Role = "member", InvitedAt = T0, ExpiresAt = T0.AddDays(14) }, Workspace, Workspace, T0);
