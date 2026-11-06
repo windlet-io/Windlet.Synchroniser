@@ -134,7 +134,8 @@ public partial class SynchroniserService
         var at = At(e.ClosedAt, ctx);
         var people = _dataReader.MembersOf(workspace).Select(m => Account(m.MemberId ?? string.Empty)).Where(p => p.Length > 0).ToList();
         var waiting = _dataReader.PendingInvitationsOf(workspace);
-        // Who to tell is found before anything is written: a fold tried again reads no member and no invitation still waiting.
+        // Who to tell is found before anything is written: tried again after an unanswered search, this fold would read no member and
+        // no invitation still waiting. (A fold whose writes leave what it reads, an invitation's, may look up after them.)
         var invited = Invited(waiting.Select(i => i.Email));
         foreach (var person in people) DropMember(workspace, person);
         foreach (var invitation in waiting) AnswerInvitation(invitation.Id, "closed", at);
@@ -260,13 +261,22 @@ public partial class SynchroniserService
 
     /// <summary>
     /// The accounts holding these emails, looked up only when someone will hear it: live, or an event the stream has not told yet. A
-    /// search Elasticsearch does not answer fails the event, which is tried again; so a fold that writes looks up first.
+    /// search Elasticsearch does not answer fails the event, which is tried again, so a fold whose writes would change what a second
+    /// try reads looks up before them. A search it refuses is logged and finds nobody: the fold is projected and told to the rest.
     /// </summary>
     private IEnumerable<string> Invited(IEnumerable<string?> emails)
     {
         var wanted = emails.Where(e => !string.IsNullOrWhiteSpace(e)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (wanted.Count == 0 || !(LiveProcessingStarted || _changes.Tells(Recorded))) return [];
-        return wanted.SelectMany(email => _dataReader.FindAccountsByEmail(email!)).ToList();
+        try
+        {
+            return wanted.SelectMany(email => _dataReader.FindAccountsByEmail(email!)).ToList();
+        }
+        catch (InvalidOperationException e) when (e is not StoreUnavailableException)
+        {
+            Logger.LogError("Who an invitation is for was not found, the search refused: {Reason}; the invited are not told", e.Message);
+            return [];
+        }
     }
 
     /// <summary>

@@ -74,7 +74,7 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// Across every partition of the one index and every write buffer, because no partition can be named before the email finds it,
     /// and a catch-up holds the accounts in the buffer until the hand-over (<see cref="HeldUntilLive"/>). It decides no document, only
     /// who to tell; what it tells goes on the change stream for good, so a search Elasticsearch did not answer fails the event, which
-    /// is tried again, rather than telling nobody (one it refused is a fault, as any search's: logged, and nobody told).
+    /// is tried again, rather than telling nobody (one it refused throws as any search's; the fold logs it and tells the rest).
     /// </summary>
     public IReadOnlyList<string> FindAccountsByEmail(string email)
     {

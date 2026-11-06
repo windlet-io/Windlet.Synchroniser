@@ -55,8 +55,11 @@ public class FakePlatformStore : InMemoryStore<PlatformDoc>, IPlatformDataReader
         OfType(DocTypes.Invitation).Where(d => d.WorkspaceId == workspaceId && d.Status == "pending").ToList();
     /// <summary>How many of the next email searches fail as an Elasticsearch that does not answer.</summary>
     public int EmailSearchesUnanswered { get; set; }
+    /// <summary>Whether every email search is refused, as Elasticsearch refuses a request it cannot take (a 400).</summary>
+    public bool EmailSearchesRefused { get; set; }
     public IReadOnlyList<string> FindAccountsByEmail(string email)
     {
+        if (EmailSearchesRefused) throw new InvalidOperationException("Search refused: 400");
         if (EmailSearchesUnanswered > 0)
         {
             EmailSearchesUnanswered--;

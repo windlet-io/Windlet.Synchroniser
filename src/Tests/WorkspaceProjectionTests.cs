@@ -306,6 +306,26 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
+    public void A_close_whose_search_is_refused_is_still_projected_and_told_to_all_but_the_invited()
+    {
+        var (stream, sut) = WithStream();
+        sut.StartLiveProcessing();
+        var (data, metadata) = Events.Of(new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, Workspace, Workspace, T0);
+        sut.ProcessEventAppeared(nameof(WorkspaceCreatedV1), data, metadata);
+        (data, metadata) = Events.Of(new MemberInvitedV1 { InvitationId = Invitation, Email = "luca@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, Role = "member", InvitedAt = T0, ExpiresAt = T0.AddDays(14) }, Workspace, Workspace, T0);
+        sut.ProcessEventAppeared(nameof(MemberInvitedV1), data, metadata);
+        stream.Appended.Clear();
+
+        _store.EmailSearchesRefused = true;
+        (data, metadata) = Events.Of(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddDays(1) }, Workspace, Workspace, T0.AddDays(1));
+        sut.ProcessEventAppeared(nameof(WorkspaceClosedV1), data, metadata);
+
+        Assert.That((Find($"member:{Owner}", Workspace), Find(Invitation, Platform)?.Status), Is.EqualTo(((PlatformDoc?)null, (string?)"closed")), "the close is projected whatever the search");
+        Assert.That(stream.Appended.Select(a => a.TenantId), Is.EquivalentTo(new[] { Workspace, Owner }), "only who the refused search would have found is not told");
+        Assert.That(_log.ToString(), Does.Contain("refused"));
+    }
+
+    [Test]
     public void A_catch_up_tells_nobody_and_finds_no_account_by_email()
     {
         Open();

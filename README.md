@@ -127,9 +127,9 @@ or refused, a member joined, removed or gone, a hand-over, a close) is told as `
 `event`, the event's name without its version, correlated by the workspace; never an email, a role or a name) to the workspace's
 stream, to each person it concerns and to the accounts holding an invited email, in one append, after the workspace's own
 `AccountChanged` when it opens or is handed over; who holds the email is looked up only when someone will hear it (live, or a
-replayed fact past the stream's checkpoint, `IChangeStream.Tells`), the write buffers first, before the fold writes anything: a
-search Elasticsearch did not answer fails the event, which is tried again, and one it refused is a fault, logged, that tells
-nobody. A change
+replayed fact past the stream's checkpoint, `IChangeStream.Tells`), the write buffers first: a search Elasticsearch did not answer
+fails the event, which is tried again (so a close looks up before it takes its people out), and one it refused is logged, and the
+invited alone are not told. A change
 to one of the account's nodes but its state (registered, a key replaced or revoked, onboarding started, onboarded, opened,
 closed, retired) is told to the node's account as `NodeChanged` (`node`, its name, and `event`, the event's name without its
 version, correlated by the node's id; never its key's hash or label, never addressed to the node), so its host pages re-read;
