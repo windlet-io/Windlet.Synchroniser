@@ -193,16 +193,21 @@ public class SupportTests
     public async Task An_account_closed_stamps_its_thread_and_an_account_with_no_thread_makes_none()
     {
         await Write("f-1", T0, 100);
+        _stream.Appended.Clear();
+        _stream.Positions.Clear();
         var (data, meta) = Events.Of(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, Tenant, T0.AddDays(1));
         _sut.ProcessEventAppeared(nameof(AccountClosedV1), data, meta);
         Assert.That(Thread.ClosedAt, Is.EqualTo(T0.AddDays(1)));
         Assert.That(ToldClosed(), Is.EqualTo(1), "the person waited: the administrators' list loses the thread, so they are told");
+        Assert.That(_stream.Appended.Select(t => (t.TenantId, t.Envelope["type"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Tenant, "AccountChanged"), (SynchroniserService.AdminFeed, "SupportThreadClosed") }), "the account hears it closed too (spec#246)");
+        Assert.That(_stream.Positions, Has.Count.EqualTo(1), "all one event tells, in one append: a second at its position would be taken as told already");
 
         _store.Remove(SynchroniserService.SupportThreadId, Tenant);
         _stream.Appended.Clear();
         _sut.ProcessEventAppeared(nameof(AccountClosedV1), data, meta);
         Assert.That(_store.TryGet(SynchroniserService.SupportThreadId, Tenant, out _), Is.False);
-        Assert.That(_stream.Appended, Is.Empty, "no thread, nothing for the administrators' list to lose");
+        Assert.That(_stream.Appended.Where(t => t.TenantId == SynchroniserService.AdminFeed), Is.Empty, "no thread, nothing for the administrators' list to lose");
     }
 
     [Test]

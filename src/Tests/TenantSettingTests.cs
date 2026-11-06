@@ -74,7 +74,10 @@ public class TenantSettingTests
         var (data, meta) = Events.Of(evt, Tenant, Tenant, T0, new Dictionary<string, string> { ["sender-id"] = "admin-1", ["sender-kind"] = "admin" });
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
 
-        var told = changes.Appended.Single();
+        Assert.That(changes.Appended.Where(c => c.TenantId == Tenant).Select(c => c.Envelope["type"]!.GetValue<string>()), Is.EqualTo(new[] { "AccountChanged" }),
+            "the account hears that a setting moved, never as AccountSettingSet");
+        Assert.That(changes.Positions, Has.Count.EqualTo(1), "both in one append");
+        var told = changes.Appended.Single(c => c.TenantId == SynchroniserService.AdminFeed);
         Assert.Multiple(() =>
         {
             Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AccountSettingSet"), "spec#148 slice 2");
@@ -97,7 +100,7 @@ public class TenantSettingTests
             new Dictionary<string, string> { ["sender-id"] = "platform", ["sender-kind"] = "system" });
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
 
-        Assert.That(changes.Appended.Select(c => c.Envelope["type"]!.GetValue<string>()), Is.EqualTo(new[] { "AccountSettingSet" }),
+        Assert.That(changes.Appended.Where(c => c.TenantId == SynchroniserService.AdminFeed).Select(c => c.Envelope["type"]!.GetValue<string>()), Is.EqualTo(new[] { "AccountSettingSet" }),
             "the platform's credential with no administrator named sets it too");
     }
 
@@ -113,7 +116,10 @@ public class TenantSettingTests
             new Dictionary<string, string> { ["sender-id"] = "admin-1", ["sender-kind"] = "admin" });
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), byAdmin, adminMeta);
 
-        Assert.That(changes.Appended, Is.Empty, "node.upgrades is the account's own, even sent on an administrator's behalf");
+        Assert.That(changes.Appended.Where(c => c.TenantId == SynchroniserService.AdminFeed), Is.Empty, "node.upgrades is the account's own, even sent on an administrator's behalf");
+        Assert.That(changes.Appended.Select(c => (c.TenantId, c.Envelope["type"]!.GetValue<string>(), c.Envelope["data"]!["event"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Tenant, "AccountChanged", "TenantSettingSet"), (Tenant, "AccountChanged", "TenantSettingSet") }),
+            "the account's page and agents hear each setting it holds move (spec#246)");
     }
 
     [Test]

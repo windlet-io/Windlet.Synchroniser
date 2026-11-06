@@ -176,7 +176,8 @@ public partial class SynchroniserService
                 CashPreparePosition = (long?)position?.PreparePosition ?? cash?.CashPreparePosition
             }, account);
             if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-            TellAccount(account, eventName, at);
+            // Its own fact goes on the account's stream below, which is what the cash shown follows: the hub alone here.
+            _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = eventName, Applies = at }, LiveProcessingStarted);
         }
         _changes.Append(Recorded, told(account, balance));
     }

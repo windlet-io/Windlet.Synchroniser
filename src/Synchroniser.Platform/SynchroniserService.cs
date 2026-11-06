@@ -100,16 +100,21 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 if (e.KeyId == DefaultKeyId) ClearDefaultKey(doc);
                 else SetApiKeys(doc, ApiKeys(doc).Where(k => k.Id != e.KeyId).ToList());
             }, (e, ctx) => At(e.RevokedAt, ctx)) },
-        // Closed for good: its keys go with it, and the gate's read of the account says so at once.
-        { nameof(AccountClosedV1), (d, m) => FoldAccount<AccountClosedV1>(d, m, (doc, e, ctx) =>
+        // Closed for good: its keys go with it, and the gate's read of the account says so at once. Its inbox thread's end is told
+        // in the same append as the account's change.
+        { nameof(AccountClosedV1), (d, m) =>
             {
-                doc.ClosedAt = At(e.ClosedAt, ctx);
-                doc.ClosedReason = e.Reason;
-                ClearDefaultKey(doc);
-                SetApiKeys(doc, []);
-                Indexer.Remove(ModelKeyId(OpenAi), doc.Id);
-                CloseThread(AccountOf(ctx), doc.ClosedAt.Value);
-            }, (e, ctx) => At(e.ClosedAt, ctx)) },
+                AccountEvent[] closed = [];
+                FoldAccount<AccountClosedV1>(d, m, (doc, e, ctx) =>
+                {
+                    doc.ClosedAt = At(e.ClosedAt, ctx);
+                    doc.ClosedReason = e.Reason;
+                    ClearDefaultKey(doc);
+                    SetApiKeys(doc, []);
+                    Indexer.Remove(ModelKeyId(OpenAi), doc.Id);
+                    closed = CloseThread(AccountOf(ctx), doc.ClosedAt.Value) is { } thread ? [thread] : [];
+                }, (e, ctx) => At(e.ClosedAt, ctx), () => closed);
+            } },
         { nameof(ObjectStoredV1), HandleObjectStoredV1 },
         { nameof(ObjectDeletedV1), HandleObjectDeletedV1 },
         // ── Support: the thread on an account, one document per message ──
@@ -268,7 +273,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     }
 
     /// <summary>A fact about an account folded onto its document. An account never onboarded is a gap, logged: never a document made from half a history.</summary>
-    private void FoldAccount<TEvent>(JsonElement data, JsonElement metadata, Action<PlatformDoc, TEvent, EventContext> apply, Func<TEvent, EventContext, DateTime> appliesOf)
+    private void FoldAccount<TEvent>(JsonElement data, JsonElement metadata, Action<PlatformDoc, TEvent, EventContext> apply, Func<TEvent, EventContext, DateTime> appliesOf, Func<AccountEvent[]>? alsoTold = null)
     {
         var ctx = EventContext.From(metadata);
         var account = AccountOf(ctx);
@@ -277,7 +282,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         apply(doc, e, ctx);
         doc.Applies = appliesOf(e, ctx);
         Indexer.Index(doc, account);
-        TellAccount(account, typeof(TEvent).Name, doc.Applies);
+        TellAccount(account, typeof(TEvent).Name, doc.Applies, alsoTold?.Invoke() ?? []);
     }
 
     private void HandleObjectStoredV1(JsonElement data, JsonElement metadata)
@@ -319,9 +324,24 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             TellAccount(Account(tenant), "TenantForgottenV1", EventContext.From(metadata).Applies);
     }
 
-    /// <summary>The account's pages re-read get-account: a GET by id, real-time once the write landed.</summary>
-    private void TellAccount(string account, string eventName, DateTime applies) =>
+    /// <summary>
+    /// The account's pages re-read get-account, a GET by id, real-time once the write landed: told on the account's stream as
+    /// <c>AccountChanged</c> (spec#246), with whatever else the event tells in the same append, and to its hub group.
+    /// </summary>
+    private void TellAccount(string account, string eventName, DateTime applies, params AccountEvent[] alsoTold)
+    {
         _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);
+        _changes.Append(Recorded, [AccountChangedOn(account, eventName, applies), .. alsoTold]);
+    }
+
+    /// <summary>
+    /// <c>AccountChanged</c> on the account's stream: the event's name without its version, and when, never its data; the page and
+    /// the agent re-read get-account under the API's rules.
+    /// </summary>
+    public static AccountEvent AccountChangedOn(string account, string eventName, DateTime applies) =>
+        new(account, Envelope("AccountChanged", new JsonObject { ["event"] = Unversioned(eventName) }, account, applies, node: null, nodeOnly: false));
+
+    private static string Unversioned(string eventName) => System.Text.RegularExpressions.Regex.Replace(eventName, "V[0-9]+$", "");
 
     /// <summary>
     /// The account IS the partition: `tenant-id`, which every event on an account's stream carries (Accounting's mappers stamp
@@ -417,10 +437,13 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Index(thread, account);
     }
 
-    /// <summary>An account closed leaves the inbox: it takes no more messages, so nobody can answer whoever waits there.</summary>
-    private void CloseThread(string account, DateTime closedAt)
+    /// <summary>
+    /// An account closed leaves the inbox: it takes no more messages, so nobody can answer whoever waits there. What the
+    /// administrators are told, when the thread was listed, for the caller's one append; null when nothing is.
+    /// </summary>
+    private AccountEvent? CloseThread(string account, DateTime closedAt)
     {
-        if (!_dataReader.TryGet(SupportThreadId, account, out var thread) || thread.DocType != DocTypes.SupportThread) return;
+        if (!_dataReader.TryGet(SupportThreadId, account, out var thread) || thread.DocType != DocTypes.SupportThread) return null;
         var listed = thread.SupportWaitingSince is not null;
         thread.ClosedAt = closedAt;
         Indexer.Index(thread, account);
@@ -429,10 +452,10 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             reply.SupportEmail = "closed";
             Indexer.Index(reply, account);
         }
-        if (!listed) return;
+        if (!listed) return null;
         // The list is read by a search, which lags a write by a refresh: make it searchable before the administrators are told to re-read.
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("SupportThreadClosed", new JsonObject { ["account"] = account }, account, closedAt, node: null, nodeOnly: false))]);
+        return new AccountEvent(AdminFeed, Envelope("SupportThreadClosed", new JsonObject { ["account"] = account }, account, closedAt, node: null, nodeOnly: false));
     }
 
     /// <summary>What came of an answer's email: told to the administrators, who read it on the thread, and never on the account's own stream.</summary>
@@ -622,13 +645,19 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             SettingValue = e.Value, SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, Applies = at
         }, account);
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-        TellAccount(account, nameof(TenantSettingSetV1), at);
         // A price only an administrator sets for this account (spec#201), or the account's own value of a platform setting an
-        // administrator gave it (spec#148 slice 2): told to the administrators, never on the account's own stream. Told by the
-        // setting's name, as the edge takes each name from one command alone, whoever sent it.
-        var told = e.Name.StartsWith("price.", StringComparison.Ordinal) ? "AccountPriceSet" : AccountOwnSettings.Contains(e.Name) ? "AccountSettingSet" : null;
-        if (told is not null)
-            _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope(told, new JsonObject { ["account"] = account, ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))]);
+        // administrator gave it (spec#148 slice 2): told to the administrators, the price never on the account's own stream, not
+        // even as AccountChanged. Told by the setting's name, as the edge takes each name from one command alone, whoever sent it.
+        var price = e.Name.StartsWith("price.", StringComparison.Ordinal);
+        var told = price ? "AccountPriceSet" : AccountOwnSettings.Contains(e.Name) ? "AccountSettingSet" : null;
+        AccountEvent[] admin = told is null ? [] : [new AccountEvent(AdminFeed, Envelope(told, new JsonObject { ["account"] = account, ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))];
+        if (price)
+        {
+            _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = nameof(TenantSettingSetV1), Applies = at }, LiveProcessingStarted);
+            _changes.Append(Recorded, admin);
+        }
+        else
+            TellAccount(account, nameof(TenantSettingSetV1), at, admin);
     }
 
     /// <summary>The platform settings one account can hold its own value of, which only set-account-setting gives (Windlet.Api's PlatformSettings.AccountOwn).</summary>

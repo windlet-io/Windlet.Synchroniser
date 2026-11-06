@@ -20,6 +20,7 @@ public class PlatformTests
     private FakePlatformStore _store = null!;
     private RecordingLogger _log = null!;
     private FakePublisher _hub = null!;
+    private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
     [SetUp]
@@ -28,7 +29,8 @@ public class PlatformTests
         _store = new FakePlatformStore();
         _log = new RecordingLogger();
         _hub = new FakePublisher();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log);
+        _stream = new FakeChangeStream();
+        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
         _sut.StartLiveProcessing();
         _store.MadeSearchable.Clear(); // the hand-over refreshes the index once; a test counts what its own events make searchable
     }
@@ -317,6 +319,31 @@ public class PlatformTests
             (Tenant, nameof(IndividualOnboardedV1)), (Tenant, nameof(BillingIdentitySetV1)), (Tenant, nameof(ApiKeyGeneratedV1)), (Tenant, nameof(AccountClosedV1))
         }));
         Assert.That(_hub.Told.All(t => t.Live), Is.True);
+    }
+
+    [Test]
+    public void Every_change_to_an_account_is_told_on_its_stream_as_AccountChanged_by_the_events_name_alone()
+    {
+        Send(new ApiKeyGeneratedV2 { KeyId = "k-1", Hash = new string('a', 64), KeyLabel = "laptop" }, Tenant);   // never onboarded: a gap
+        Assert.That(_stream.Appended, Is.Empty);
+
+        Onboard();
+        Send(new ApiKeyGeneratedV2 { KeyId = "k-1", Hash = new string('a', 64), KeyLabel = "laptop" }, Tenant, at: T0.AddMinutes(1));
+        Send(new ApiKeyRevokedV2 { KeyId = "k-1", RevokedAt = T0.AddMinutes(2) }, Tenant, at: T0.AddMinutes(2));
+
+        Assert.That(_stream.Appended.Select(t => (t.TenantId, t.Envelope["type"]!.GetValue<string>(), t.Envelope["data"]!["event"]!.GetValue<string>())), Is.EqualTo(new[]
+        {
+            (Tenant, "AccountChanged", "IndividualOnboarded"), (Tenant, "AccountChanged", "ApiKeyGenerated"), (Tenant, "AccountChanged", "ApiKeyRevoked")
+        }), "spec#246: an open page and the account's agents hear it, by name with no version");
+        var told = _stream.Appended[1].Envelope;
+        Assert.Multiple(() =>
+        {
+            Assert.That(_stream.Positions, Has.Count.EqualTo(3), "one append an event");
+            Assert.That(((System.Text.Json.Nodes.JsonObject)told["data"]!).Select(p => p.Key), Is.EqualTo(new[] { "event" }), "never the key's label, id or hash");
+            Assert.That(told["correlationid"]!.GetValue<string>(), Is.EqualTo(Tenant));
+            Assert.That(told["time"]!.GetValue<string>(), Does.StartWith("2026-10-23T09:01:00"));
+            Assert.That(told.ToJsonString(), Does.Not.Contain(new string('a', 64)).And.Not.Contain("laptop"));
+        });
     }
 
     [Test]

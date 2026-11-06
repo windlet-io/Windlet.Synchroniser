@@ -117,7 +117,11 @@ market's; `JobQueued` and `JobPlaced` carry `disk_bytes`, `JobQueued` the `input
 an order are addressed to the node (`windletnode` = its id); when the node is another account's, the ordering account's copy
 is not addressed and a copy kept to the node (`windletaudience: node`) goes on the node's account. A `JobPlaced` carries
 what the node runs: the image, the args, the device, the size's floors, and `host_memory_bytes`, the host memory its node caps
-the order's container at, when the order was queued with one (`JobQueuedV2`). Every one of these facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
+the order's container at, when the order was queued with one (`JobQueuedV2`). A change to the account itself (onboarded, its
+billing identity set, a key issued or revoked, a model provider key set or cleared, one of its settings set but a `price.` one,
+handed over, closed, forgotten) is told to the account as `AccountChanged` (`event`, the event's name without its version, such
+as `ApiKeyGenerated`, correlated by the account; never the event's data), in the same append as anything else the event tells,
+so its open pages and its agents re-read `get-account` (spec#246); it is not told to the admin feed. Every one of the market's facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
 feed Windlet.Api's admin lane reads): source `io.windlet.platform`, the data as it was before another account's node was made
 opaque, with `account` (the ordering account) and `node_id` (once placed) added and `args` never present, and no `windletnode` or
 `windletaudience`. `NodeStateChanged` on it carries `node_id` too, for every node whatever its account, and `NodeRegistered`
