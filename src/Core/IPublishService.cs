@@ -21,7 +21,11 @@ public abstract class ChangeMessage
     public DateTime Applies { get; set; }
 }
 
-/// <summary>The account changed: onboarded, its billing identity set, a key issued or revoked, a setting or a model provider key set or cleared, handed over, closed, forgotten. Told on its change stream too (spec#246).</summary>
+/// <summary>
+/// The account changed: onboarded, its billing identity set, a key issued or revoked, a setting (never a <c>price.</c> one) or a
+/// model provider key set or cleared, its cash moved, handed over, closed, forgotten. Told on its change stream too (spec#246),
+/// but for its cash, whose own facts (CashGranted and the rest) are told there instead.
+/// </summary>
 public class AccountChanged : ChangeMessage
 {
 }
