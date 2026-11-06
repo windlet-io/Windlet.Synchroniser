@@ -39,8 +39,10 @@ projects and how to run it is [`README.md`](README.md). In short:
   addressed to it (`windletnode`, and `windletaudience: node` on another account's copy), and the orderer's copy of a
   fact about another account's node names neither the node nor its device. The hub (`Hubs/WindletHub.cs`)
   joins a connection only to its own account's group or a workspace it is a member of; never widen it without a test.
-- Every read a fold depends on goes through the store (`TryGet`, `Find`), the write buffer first: never `MyElasticClient`
-  around it, but for who an invitation is for (`FindAccountsByEmail`, every partition and every buffer), which decides no document, only says who to tell, and is looked up only when someone will hear it (live, or past the change stream's checkpoint). `CatchUpFrom` is 0 everywhere: every start replays the whole history, and what the key gate reads (accounts,
+- Every read a fold depends on goes through the store (`TryGet`, `Find`, and `FindEverywhere` for who an invitation is for,
+  every partition and every buffer), the write buffer first: never `MyElasticClient` around it. Who an invitation is for decides
+  no document, only says who to tell, and is looked up only when someone will hear it (live, or past the change stream's
+  checkpoint), before the fold writes, since an unanswered search tries the fold again. `CatchUpFrom` is 0 everywhere: every start replays the whole history, and what the key gate reads (accounts,
   administrators, nodes, registrations, a workspace's people) and the platform's and an account's settings wait in the buffer for the hand-over (`HeldUntilLive`), never a catch-up flush.
 - No secret anywhere: a key is its hash, a registration id (a device code) never reaches a log line, the settings come from
   the environment, and `appsettings.dev.json` holds only the testbed's local defaults. No release and no version bump

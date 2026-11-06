@@ -285,6 +285,27 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
+    public void A_close_tried_again_after_an_unanswered_search_still_tells_everyone_it_took_out()
+    {
+        var (stream, sut) = WithStream();
+        sut.StartLiveProcessing();
+        _store.Index(new PlatformDoc { Id = "luca", DocType = DocTypes.Account, TenantId = "luca", Email = "luca@example.com" }, "luca");
+        var (data, metadata) = Events.Of(new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, Workspace, Workspace, T0);
+        sut.ProcessEventAppeared(nameof(WorkspaceCreatedV1), data, metadata);
+        (data, metadata) = Events.Of(new MemberInvitedV1 { InvitationId = Invitation, Email = "luca@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, Role = "member", InvitedAt = T0, ExpiresAt = T0.AddDays(14) }, Workspace, Workspace, T0);
+        sut.ProcessEventAppeared(nameof(MemberInvitedV1), data, metadata);
+        stream.Appended.Clear();
+
+        _store.EmailSearchesUnanswered = 1;
+        (data, metadata) = Events.Of(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddDays(1) }, Workspace, Workspace, T0.AddDays(1));
+        Assert.Throws<StoreUnavailableException>(() => sut.ProcessEventAppeared(nameof(WorkspaceClosedV1), data, metadata));
+        sut.ProcessEventAppeared(nameof(WorkspaceClosedV1), data, metadata);
+
+        Assert.That(stream.Appended.Select(a => a.TenantId), Is.EquivalentTo(new[] { Workspace, Owner, "luca" }),
+            "the fold is tried again as it was first: the owner it took out and Luca whose invitation it closed still hear it");
+    }
+
+    [Test]
     public void A_catch_up_tells_nobody_and_finds_no_account_by_email()
     {
         Open();

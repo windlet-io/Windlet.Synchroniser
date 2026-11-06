@@ -133,10 +133,12 @@ public partial class SynchroniserService
         var e = data.ToEvent<WorkspaceClosedV1>();
         var at = At(e.ClosedAt, ctx);
         var people = _dataReader.MembersOf(workspace).Select(m => Account(m.MemberId ?? string.Empty)).Where(p => p.Length > 0).ToList();
-        foreach (var person in people) DropMember(workspace, person);
         var waiting = _dataReader.PendingInvitationsOf(workspace);
+        // Who to tell is found before anything is written: a fold tried again reads no member and no invitation still waiting.
+        var invited = Invited(waiting.Select(i => i.Email));
+        foreach (var person in people) DropMember(workspace, person);
         foreach (var invitation in waiting) AnswerInvitation(invitation.Id, "closed", at);
-        TellWorkspace(workspace, nameof(WorkspaceClosedV1), at, people, waiting.Select(i => i.Email));
+        TellWorkspace(workspace, nameof(WorkspaceClosedV1), at, [.. people, .. invited]);
     }
 
     /// <summary>
@@ -248,14 +250,23 @@ public partial class SynchroniserService
     {
         var groups = new List<string> { workspace };
         groups.AddRange((people ?? []).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!));
-        var emails = (invited ?? []).Where(e => !string.IsNullOrWhiteSpace(e)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (emails.Count > 0 && (LiveProcessingStarted || _changes.Tells(Recorded)))
-            foreach (var email in emails) groups.AddRange(_dataReader.FindAccountsByEmail(email!));
+        groups.AddRange(Invited(invited ?? []));
         if (LiveProcessingStarted) Indexer.WaitForIndex(workspace);
         var told = groups.Distinct().ToList();
         foreach (var group in told)
             _publisherService.PublishToTenant(group, new WorkspaceChanged { TenantId = group, WorkspaceId = workspace, Event = eventName, Applies = at }, LiveProcessingStarted);
         _changes.Append(Recorded, [.. alsoTold, .. told.Select(group => WorkspaceChangedOn(group, workspace, eventName, at))]);
+    }
+
+    /// <summary>
+    /// The accounts holding these emails, looked up only when someone will hear it: live, or an event the stream has not told yet. A
+    /// search Elasticsearch does not answer fails the event, which is tried again; so a fold that writes looks up first.
+    /// </summary>
+    private IEnumerable<string> Invited(IEnumerable<string?> emails)
+    {
+        var wanted = emails.Where(e => !string.IsNullOrWhiteSpace(e)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (wanted.Count == 0 || !(LiveProcessingStarted || _changes.Tells(Recorded))) return [];
+        return wanted.SelectMany(email => _dataReader.FindAccountsByEmail(email!)).ToList();
     }
 
     /// <summary>

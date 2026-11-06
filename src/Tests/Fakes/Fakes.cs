@@ -53,8 +53,15 @@ public class FakePlatformStore : InMemoryStore<PlatformDoc>, IPlatformDataReader
 
     public IReadOnlyList<PlatformDoc> PendingInvitationsOf(string workspaceId) =>
         OfType(DocTypes.Invitation).Where(d => d.WorkspaceId == workspaceId && d.Status == "pending").ToList();
+    /// <summary>How many of the next email searches fail as an Elasticsearch that does not answer.</summary>
+    public int EmailSearchesUnanswered { get; set; }
     public IReadOnlyList<string> FindAccountsByEmail(string email)
     {
+        if (EmailSearchesUnanswered > 0)
+        {
+            EmailSearchesUnanswered--;
+            throw new Windlet.Synchroniser.Core.StoreUnavailableException("Search failed: no answer");
+        }
         EmailSearches++;
         return OfType(DocTypes.Account).Where(d => d.ClosedAt is null && string.Equals(d.Email, email, StringComparison.OrdinalIgnoreCase) && d.TenantId is not null).Select(d => d.TenantId!).Distinct().ToList();
     }
