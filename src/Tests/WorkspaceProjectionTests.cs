@@ -20,7 +20,7 @@ public class WorkspaceProjectionTests
     private static readonly DateTime T0 = new(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
 
     private FakePlatformStore _store = null!;
-    private FakePublisher _hub = null!;
+    private FakeChangeStream _stream = null!;
     private RecordingLogger _log = null!;
     private SynchroniserService _sut = null!;
 
@@ -28,9 +28,9 @@ public class WorkspaceProjectionTests
     public void Setup()
     {
         _store = new FakePlatformStore();
-        _hub = new FakePublisher();
+        _stream = new FakeChangeStream();
         _log = new RecordingLogger();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log);
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
     }
 
     private void Send(object evt, DateTime at, string tenant = Workspace, IReadOnlyDictionary<string, string>? more = null)
@@ -40,8 +40,9 @@ public class WorkspaceProjectionTests
     }
 
     private PlatformDoc? Find(string id, string tenant) => _store.TryGet(id, tenant, out var doc) ? doc : null;
-    private List<(string Group, WorkspaceChanged Message)> Told() =>
-        _hub.Told.Where(m => m.Message is WorkspaceChanged).Select(m => (m.TenantId, (WorkspaceChanged)m.Message)).ToList();
+    /// <summary>Each WorkspaceChanged the stream was told: to which account, and the event's name.</summary>
+    private List<(string Account, string? Event)> Told() =>
+        _stream.Told.Where(t => t.Type == "WorkspaceChanged").Select(t => (t.TenantId, t.Event)).ToList();
 
     private void Open()
     {
@@ -71,7 +72,7 @@ public class WorkspaceProjectionTests
         var membership = Find($"membership:{Workspace}", Owner)!;
         Assert.That((membership.DocType, membership.TenantId, membership.Role, membership.Name, membership.WorkspaceId), Is.EqualTo((DocTypes.Membership, (string?)Owner, (string?)"owner", (string?)"Acme Robotics", (string?)Workspace)));
         Assert.That(Find(Owner, Owner), Is.Null, "nothing of the owner's own account is written");
-        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Owner }), "the workspace's page and the owner's list both re-read");
+        Assert.That(Told().Select(t => t.Account), Is.EquivalentTo(new[] { Workspace, Owner }), "the workspace's page and the owner's list both re-read");
     }
 
     [Test]
@@ -98,7 +99,7 @@ public class WorkspaceProjectionTests
     public void An_invitation_waits_in_the_platform_partition_and_joining_makes_a_member_in_both_partitions()
     {
         Open();
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
         Invite();
 
         var waiting = Find(Invitation, Platform)!;
@@ -111,8 +112,8 @@ public class WorkspaceProjectionTests
         var member = Find($"member:{Maria}", Workspace)!;
         Assert.That((member.Role, member.Email, member.Name), Is.EqualTo(((string?)"member", (string?)"maria@example.com", (string?)"Acme Robotics")));
         Assert.That(Find($"membership:{Workspace}", Maria)!.Name, Is.EqualTo("Acme Robotics"));
-        Assert.That(Told().Select(t => t.Group), Is.EqualTo(new[] { Workspace, Workspace, Maria }), "the invitation told the workspace; the join told it and Maria");
-        Assert.That(System.Text.Json.JsonSerializer.Serialize(Told().Select(t => t.Message)), Does.Not.Contain("maria@"), "never the invited email on the wire");
+        Assert.That(Told().Select(t => t.Account), Is.EqualTo(new[] { Workspace, Workspace, Maria }), "the invitation told the workspace; the join told it and Maria");
+        Assert.That(_stream.Appended.Select(t => t.Envelope.ToJsonString()), Has.None.Contain("maria@"), "never the invited email on the wire");
     }
 
     [Test]
@@ -133,7 +134,7 @@ public class WorkspaceProjectionTests
         Invite();
         Invite(second, "luca@example.com");
         Assert.That((Find(Invitation, Platform)!.EmailedAt, Find(Invitation, Platform)!.EmailError), Is.EqualTo(((DateTime?)null, (string?)null)), "not yet sent");
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
 
         Send(new InvitationEmailedV1 { InvitationId = Invitation, EmailedAt = T0.AddMinutes(6) }, T0.AddMinutes(6));
         Send(new InvitationEmailRejectedV1 { InvitationId = second, Reason = "HTTP 400", RejectedAt = T0.AddMinutes(7) }, T0.AddMinutes(7));
@@ -141,7 +142,7 @@ public class WorkspaceProjectionTests
         Assert.That(Find(Invitation, Platform)!.EmailedAt, Is.EqualTo(T0.AddMinutes(6)));
         Assert.That(Find(second, Platform)!.EmailError, Is.EqualTo("HTTP 400"));
         Assert.That(Find(second, Platform)!.Status, Is.EqualTo("pending"), "the invitation still waits: only its email failed");
-        Assert.That(Told().Select(t => t.Group), Is.EqualTo(new[] { Workspace, Workspace }));
+        Assert.That(Told().Select(t => t.Account), Is.EqualTo(new[] { Workspace, Workspace }));
     }
 
     [Test]
@@ -179,14 +180,13 @@ public class WorkspaceProjectionTests
     {
         Open();
         InviteAndJoin();
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
 
         Send(new MemberRemovedV1 { MemberId = Maria, RemovedBy = Owner, RemovedAt = T0.AddHours(2) }, T0.AddHours(2));
 
         Assert.That(Find($"member:{Maria}", Workspace), Is.Null, "the gates say no at their next call");
-        Assert.That(_hub.RemovedFromGroups, Does.Contain((Maria, Workspace)), "and their open connections leave the workspace's group now");
         Assert.That(Find($"membership:{Workspace}", Maria), Is.Null, "and their list no longer holds it");
-        Assert.That(Told().Select(t => (t.Group, t.Message.Event)), Is.EqualTo(new[] { (Workspace, nameof(MemberRemovedV1)), (Maria, nameof(MemberRemovedV1)) }));
+        Assert.That(Told(), Is.EqualTo(new (string, string?)[] { (Workspace, "MemberRemoved"), (Maria, "MemberRemoved") }));
 
         InviteAndJoin();
         Send(new MemberLeftV1 { MemberId = Maria, LeftAt = T0.AddHours(3) }, T0.AddHours(3));
@@ -199,15 +199,15 @@ public class WorkspaceProjectionTests
     {
         Open();
         InviteAndJoin();
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
 
         Send(new WorkspaceHandedOverV1 { FromOwnerId = Owner, ToOwnerId = Maria, HandedOverAt = T0.AddHours(2) }, T0.AddHours(2));
 
         Assert.That((Find($"member:{Maria}", Workspace)!.Role, Find($"member:{Owner}", Workspace)!.Role), Is.EqualTo(((string?)"owner", (string?)"member")), "what the gates read");
         Assert.That((Find($"membership:{Workspace}", Maria)!.Role, Find($"membership:{Workspace}", Owner)!.Role), Is.EqualTo(((string?)"owner", (string?)"member")), "what their lists show");
         Assert.That(Find(Workspace, Workspace)!.OwnerId, Is.EqualTo(Maria));
-        Assert.That(Told().Select(t => (t.Group, t.Message.Event)), Is.EqualTo(new[] {
-            (Workspace, nameof(WorkspaceHandedOverV1)), (Owner, nameof(WorkspaceHandedOverV1)), (Maria, nameof(WorkspaceHandedOverV1)) }), "both people hear it");
+        Assert.That(Told(), Is.EqualTo(new (string, string?)[] {
+            (Workspace, "WorkspaceHandedOver"), (Owner, "WorkspaceHandedOver"), (Maria, "WorkspaceHandedOver") }), "both people hear it");
     }
 
     [Test]
@@ -243,27 +243,27 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
-    public void Live_what_is_told_is_searchable_first_and_the_invited_person_hears_it_on_their_own_group_without_the_email()
+    public void Live_what_is_told_is_searchable_first_and_the_invited_person_hears_it_on_their_own_stream_without_the_email()
     {
         _sut.StartLiveProcessing();
         // Maria has an account already; Luca does not.
         _store.Index(new PlatformDoc { Id = Maria, DocType = DocTypes.Account, TenantId = Maria, Email = "maria@example.com" }, Maria);
         Open();
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
         _store.MadeSearchable.Clear();
 
         Invite();
-        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Maria }), "the workspace's members page and Maria's own page re-read");
+        Assert.That(Told().Select(t => t.Account), Is.EquivalentTo(new[] { Workspace, Maria }), "the workspace's members page and Maria's own page re-read");
         Assert.That(_store.MadeSearchable, Has.Count.EqualTo(1), "the one index, searchable once before they are told");
-        Assert.That(System.Text.Json.JsonSerializer.Serialize(Told().Select(t => t.Message)), Does.Not.Contain("maria@"));
+        Assert.That(_stream.Appended.Select(t => t.Envelope.ToJsonString()), Has.None.Contain("maria@"));
 
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
         Invite("a1b2c3d4-0000-4000-8000-000000000009", "luca@example.com");
-        Assert.That(Told().Select(t => t.Group), Is.EqualTo(new[] { Workspace }), "nobody else to tell until Luca has an account");
+        Assert.That(Told().Select(t => t.Account), Is.EqualTo(new[] { Workspace }), "nobody else to tell until Luca has an account");
 
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
         Send(new InvitationCancelledV1 { InvitationId = Invitation, CancelledBy = Owner, CancelledAt = T0.AddMinutes(6) }, T0.AddMinutes(6));
-        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Maria }), "the withdrawal reaches them too");
+        Assert.That(Told().Select(t => t.Account), Is.EquivalentTo(new[] { Workspace, Maria }), "the withdrawal reaches them too");
     }
 
     [Test]
@@ -274,14 +274,13 @@ public class WorkspaceProjectionTests
         Open();
         InviteAndJoin();
         Invite("a1b2c3d4-0000-4000-8000-000000000003", "luca@example.com", T0.AddHours(2));
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
         _store.MadeSearchable.Clear();
 
         Send(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddDays(1) }, T0.AddDays(1));
 
-        Assert.That(Told().Select(t => t.Group), Is.EquivalentTo(new[] { Workspace, Owner, Maria, "luca" }), "the owner, the member, and Luca whose invitation closed: once each");
+        Assert.That(Told().Select(t => t.Account), Is.EquivalentTo(new[] { Workspace, Owner, Maria, "luca" }), "the owner, the member, and Luca whose invitation closed: once each");
         Assert.That(_store.MadeSearchable, Has.Count.EqualTo(1));
-        Assert.That(_hub.RemovedFromGroups, Is.EquivalentTo(new[] { (Owner, Workspace), (Maria, Workspace) }));
     }
 
     [Test]
@@ -361,12 +360,36 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
-    public void A_catch_up_tells_nobody_and_finds_no_account_by_email()
+    public void A_live_projection_with_no_change_stream_looks_up_nobody_an_invitation_is_for()
     {
-        Open();
-        InviteAndJoin();
+        var sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log);
+        sut.StartLiveProcessing();
+        _store.Index(new PlatformDoc { Id = Maria, DocType = DocTypes.Account, TenantId = Maria, Email = "maria@example.com" }, Maria);
+        foreach (var evt in new object[]
+        {
+            new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 },
+            new MemberInvitedV1 { InvitationId = Invitation, Email = "maria@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, Role = "member", InvitedAt = T0, ExpiresAt = T0.AddDays(14) },
+        })
+        {
+            var (d, m) = Events.Of(evt, Workspace, Workspace, T0);
+            sut.ProcessEventAppeared(evt.GetType().Name, d, m);
+        }
 
-        Assert.That(_hub.Told.Where(t => t.Message is WorkspaceChanged).Select(t => t.Live), Is.All.False, "the real publisher drops what is not live");
+        Assert.That(Find(Invitation, Platform), Is.Not.Null, "the invitation is projected");
+        Assert.That(_store.EmailSearches, Is.Zero, "nobody would hear who it is for");
+    }
+
+    [Test]
+    public async Task A_catch_up_makes_nothing_searchable_and_finds_no_account_by_email_for_what_the_stream_told()
+    {
+        _stream.Checkpoint = new KurrentDB.Client.Position(13, 13);
+        _store.Index(new PlatformDoc { Id = Maria, DocType = DocTypes.Account, TenantId = Maria, Email = "maria@example.com" }, Maria);
+
+        await At(_sut, new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, T0, 10);
+        await At(_sut, new WorkspaceOnboardedV1 { Name = "Acme Robotics", OwnerId = Owner, CreatedAt = T0 }, T0, 11);
+        await At(_sut, new MemberInvitedV1 { InvitationId = Invitation, Email = "maria@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, Role = "member", InvitedAt = T0.AddMinutes(5), ExpiresAt = T0.AddDays(14) }, T0.AddMinutes(5), 12);
+        await At(_sut, new MemberJoinedV1 { InvitationId = Invitation, MemberId = Maria, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddHours(1) }, T0.AddHours(1), 13);
+
         Assert.That(_store.MadeSearchable, Is.Empty);
         Assert.That(_store.EmailSearches, Is.Zero);
     }
@@ -374,7 +397,7 @@ public class WorkspaceProjectionTests
     private (FakeChangeStream Stream, SynchroniserService Sut) WithStream()
     {
         var stream = new FakeChangeStream();
-        return (stream, new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, stream));
+        return (stream, new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, stream));
     }
 
     private static Task At(SynchroniserService sut, object evt, DateTime at, ulong position, string tenant = Workspace)
@@ -430,7 +453,6 @@ public class WorkspaceProjectionTests
         Assert.That(_store.EmailSearches, Is.EqualTo(1));
         Assert.That(Streamed(stream).Where(s => s.Event == "InvitationCancelled").Select(s => s.Account), Is.EqualTo(new[] { Workspace, Maria }),
             "a fact recorded while the projector was down reaches the invited account's stream, as it would have live");
-        Assert.That(_hub.Told.Where(t => t.Message is WorkspaceChanged).Select(t => t.Live), Is.All.False, "the hub hears nothing of a catch-up");
     }
 
     [Test]
@@ -450,12 +472,6 @@ public class WorkspaceProjectionTests
         _sut.ProcessEventAppeared(nameof(MemberLeftV1), data, metadata);
 
         Assert.That(_log.Errors.Count(e => e.Contains("no tenant-id")), Is.EqualTo(1));
-        Assert.That(_hub.RemovedFromGroups, Is.Empty);
-    }
-
-    [Test]
-    public void Every_message_of_a_workspace_carries_ids_and_the_event_only()
-    {
-        Assert.That(typeof(WorkspaceChanged).GetProperties().Select(p => p.Name), Is.EquivalentTo(new[] { "TenantId", "WorkspaceId", "Event", "Applies" }));
+        Assert.That(_stream.Appended, Is.Empty);
     }
 }

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Windlet.Synchroniser.Contracts.Events.Accounting;
 using Windlet.Synchroniser.Core;
 using Windlet.Synchroniser.Platform;
@@ -15,19 +14,19 @@ public class ModelProviderKeyTests
     private static readonly DateTime T0 = new(2026, 11, 2, 10, 0, 0, DateTimeKind.Utc);
 
     private FakePlatformStore _store = null!;
-    private FakePublisher _hub = null!;
+    private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
     [SetUp]
     public void Setup()
     {
         _store = new FakePlatformStore();
-        _hub = new FakePublisher();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), new RecordingLogger(), new FakeChangeStream());
+        _stream = new FakeChangeStream();
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), new RecordingLogger(), _stream);
         _sut.StartLiveProcessing();
         var (data, meta) = Events.Of(new IndividualOnboardedV1 { Email = "ada@example.com", OnboardedAt = T0.AddDays(-1) }, Tenant, Tenant, T0.AddDays(-1));
         _sut.ProcessEventAppeared(nameof(IndividualOnboardedV1), data, meta);
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
     }
 
     private void Set(DateTime at)
@@ -51,8 +50,8 @@ public class ModelProviderKeyTests
             Assert.That(doc?.ModelKeyCiphertext, Is.EqualTo(Ciphertext));
             Assert.That(doc?.ModelKeyHint, Is.EqualTo("1234"));
             Assert.That(doc?.Applies, Is.EqualTo(T0));
-            Assert.That(_hub.Told, Has.Count.EqualTo(1));
-            Assert.That(JsonSerializer.Serialize(_hub.Told), Does.Not.Contain(Ciphertext));
+            Assert.That(_stream.Appended.Select(t => (t.TenantId, t.Envelope["type"]!.GetValue<string>())), Is.EqualTo(new[] { (Tenant, "AccountChanged") }));
+            Assert.That(_stream.Appended.Select(t => t.Envelope.ToJsonString()), Has.None.Contain(Ciphertext));
         });
     }
 
@@ -78,7 +77,7 @@ public class ModelProviderKeyTests
         Clear(Tenant);
         Clear("b8a1eb85-5c30-49b4-a240-98856a5c56c7");
 
-        Assert.That(_hub.Told, Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
     }
 
     [Test]

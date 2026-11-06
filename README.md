@@ -7,62 +7,25 @@ The **projector** of Windlet, the platform of Amarcode-Studios that sells GPU wo
 KurrentDB and nothing else; this service subscribes to `$all` filtered on the stream prefix `Windlet`, folds the events into
 ONE flat Elasticsearch document class in ONE index every account shares, and Windlet.Api's data reader answers the UI's and
 the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command.
-Right after a projection lands it tells the account's open pages what changed over a SignalR hub (`/synchub`, one group per
-account), so a page re-reads, and it tells the market's facts and a change to the account itself (`AccountChanged`) or to one of its nodes (`NodeChanged`) or a workspace's people (`WorkspaceChanged`), as the account's events, on a RabbitMQ stream
-(`windlet-changes`, behavioralstate/spec#124) that Windlet.Api serves as the account's event stream.
+Once a projection lands, and is searchable where its reader searches, it tells what changed on a RabbitMQ stream
+(`windlet-changes`, behavioralstate/spec#124) that Windlet.Api serves as each account's BEST event stream: the market's facts,
+and a change to the account itself (`AccountChanged`), to one of its nodes (`NodeChanged`), to a workspace's people
+(`WorkspaceChanged`), to an order with no fact of its own (`OrderChanged`), to a registration (`RegistrationChanged`) or to its
+storage (`StorageChanged`), so an open page or an agent re-reads. That stream is the one way a page or an agent hears a change.
 
 It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its presence
-leases and its agents' keys on the hub: the subscription, the store with its write buffer and flush-gated checkpoint, the
-doctype mechanism, the hub for the pages, the change stream, the health endpoint and the tests of each are kept.
+leases and its push channel to the pages: the subscription, the store with its write buffer and flush-gated checkpoint, the doctype
+mechanism, the change stream, the health endpoint and the tests of each are kept.
 
 ```text
 KurrentDB $all (Windlet*) ──▶ Synchroniser.Platform (one SyncroniserServiceBase<PlatformDoc>) ──▶ windlet-platform
                                    │  position stream windlet-platform-position                 one index, every account:
                                    │                                                           _id {partition}:{id}, partition, docType
                                    ├─ the API's data reader reads by id and by search, held to a partition
-                                   ├─▶ IPublishService.PublishToTenant ──▶ WindletHub /synchub group {account} ──▶ Windlet.Ui
-                                   │   AccountChanged · RegistrationChanged · SupportMessageChanged · OrderChanged · NodeChanged · StorageChanged
-                                   │   (ids + status + event name, never data)
-                                   └─▶ IChangeStream ──▶ RabbitMQ stream windlet-changes ──▶ Windlet.Api's /events/stream
-                                       the market's facts and AccountChanged as CloudEvents, one message per account that reads it
+                                   └─▶ IChangeStream ──▶ RabbitMQ stream windlet-changes ──▶ Windlet.Api's /events/stream ──▶ Windlet.Ui, agents, nodes
+                                       the market's facts, AccountChanged · WorkspaceChanged · NodeChanged · OrderChanged ·
+                                       RegistrationChanged · StorageChanged as CloudEvents, one message per account that reads it
 ```
-
-## The hub: what the UI is told
-
-Windlet.Ui does not connect to the hub yet: its live channel today is the API's event stream (its instructions: "No channel stands
-in for another"), so taking the hub up is a change of the UI's, to be agreed on spec#120. What follows is the contract it
-connects to.
-
-A page connects to `/synchub` (SignalR) with the person's Hanko session: the `hanko` cookie when the site and the hub share
-a host, else a Bearer header or `access_token` on the query (SignalR's `accessTokenFactory`). It calls
-`JoinTenantGroup(accountId)` and listens for the messages by name; `LeaveTenantGroup(accountId)` leaves.
-
-- A connection joins only the group of an account its person may see: their own (the session's subject is the account id),
-  or a workspace whose `Member` document names them. A removal, a departure or a close takes their open connections out
-  of its group at once. Any other id joins nothing.
-- A message is told only once its document has landed, and only live: the hub nudges the pages open now, and a page that
-  opens later reads the index, so a catch-up after a restart tells the hub nothing. Where the
-  page reads by a search (the support thread), the partition is refreshed first, so the re-read sees it.
-- A message carries the account (`tenantId`), the event's name (`event`), when it applied (`applies`) and at most an id and a
-  status: never the event's data, a registration's id (its device code), a user code, a key's hash, an email or a message's
-  words. The page re-reads through the API, under the API's rules.
-
-| Message | Told to | When |
-|---|---|---|
-| `AccountChanged` | the account | onboarded, billing identity set, key issued, key revoked, a setting (never a `price.` one) or a model provider key set or cleared, its cash moved, handed over, closed; told on the change stream too (spec#246), but for its cash, whose own facts go there instead |
-| `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable; told on the change stream too (spec#246) | a workspace opened, an invitation made, answered or withdrawn, its email sent or refused, a member joined, removed or gone, a hand-over, a close |
-| `RegistrationChanged` (`status`) | the account that decided; told on the change stream too (spec#246) | an agent's registration approved, denied, claimed |
-| `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread, or what came of an answer's email |
-| `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
-| `OrderChanged` (`orderId`, `phase`) | the ordering account; the node's operator too when the node is another account's; on the change stream as the order's facts, `OrderChanged` where it has none and `NodeChanged` to the operator (spec#246) | queued, placed, the inputs resolved, a stop asked, pulling, the fetch told, started, ended, an output stored, listed, failed or forgotten |
-| `StorageChanged` | the account; told on the change stream too (spec#246) | an object stored or deleted (`ObjectStoredV1`, `ObjectDeletedV1`); the page re-reads get-storage |
-| `NodeChanged` (`node` name, `state`) | the operator | registered, key replaced or revoked, onboarding started, onboarded, opened, closed, retired, up, lost |
-
-Settings: `AllowedOrigins` (the site's
-pages: `https://windlet.io`, `https://www.windlet.io`; the dev server on the testbed), `HankoIssuer`, `HankoAudience`
-(comma-separated, any one accepted) and `HankoJwksEndpoint`, from the environment; no Hanko issuer = no session is accepted
-and nobody joins anything. `FleetTenantId` (default `fleet-001`) is the account that owns the platform's own nodes; Windlet.Api's setting of
-the same name must say the same.
 
 ## One index, and why
 
@@ -86,7 +49,7 @@ cross-account read (a node's workloads, below) is a term query on the same index
 | DocType | Partition, id | Fed by (Windlet.Accounting's streams) | What it answers |
 |---|---|---|---|
 | `Account` | the account, its id | `IndividualOnboardedV1` (kind individual, email), `WorkspaceOnboardedV1` (kind workspace, name, owner), `WorkspaceHandedOverV1` (the new owner), `WorkspaceClosedV1` (`closingJson`: the people, invitations and invited accounts its close takes out and tells, kept before its first removal so a close tried again after a failed write takes out and tells the same; ids only), `BillingIdentitySetV1` (the whole identity, replaced), `ApiKeyGeneratedV1` (`keyHash`, `keyLabel`, `keyCreatedAt` = `$applies`; a key claimed through a registration is recorded on the account's stream like one minted on the page), `ApiKeyGeneratedV2` (`keyId`, `hash`, `keyLabel`: a key beside those it holds, in `apiKeysJson` with its hash in `keyHashes`), `ApiKeyRevokedV2` (`keyId`: that one gone, `default` being the one a V1 left in `keyHash`, the others standing), `ApiKeyRevokedV1` (the key cleared, the account open), `AccountClosedV1` (`closedAt`, the key cleared) | get-account; the API's key gate and the tenants root (by `keyHash` or `keyHashes`) |
-| `Member` | the workspace, `member:` and the person's id | Collaborating's `WorkspaceCreatedV1` (the owner, role owner), `MemberJoinedV1` (their role), `WorkspaceHandedOverV1` (the roles swapped), gone on `MemberRemovedV1`, `MemberLeftV1`, `WorkspaceClosedV1`; held until live, as the gate's documents are | the gates and the hub, by id on every request |
+| `Member` | the workspace, `member:` and the person's id | Collaborating's `WorkspaceCreatedV1` (the owner, role owner), `MemberJoinedV1` (their role), `WorkspaceHandedOverV1` (the roles swapped), gone on `MemberRemovedV1`, `MemberLeftV1`, `WorkspaceClosedV1`; held until live, as the gate's documents are | the gates, by id on every request |
 | `Membership` | the person, `membership:` and the workspace's id | the same facts, the person's copy with the workspace's name and their role; a lane's person in a real workspace has none once caught up (TestAccounts); held until live | list-workspaces |
 | `Invitation` | `platform-001`, the invitation's id | `MemberInvitedV1` (pending, `email`, `name`, `role`, `invitedBy`, `invitedByEmail`, `expiresAt`, the sender), then `MemberJoinedV1` (accepted), `InvitationDeclinedV1` (declined), `InvitationCancelledV1` (cancelled), `WorkspaceClosedV1` (closed, those still pending), `InvitationEmailedV1` (`emailedAt`), `InvitationEmailRejectedV1` (`emailError`, the provider's status only); expired is derived from `expiresAt`; held until live | list-invitations by email, list-workspace-members |
 | `Registration` | `platform-001`, the registration id (the device code: never logged) | `RegistrationRequestedV1` (pending, `userCode`, `agentLabel`, `expiresAt`, `connection`, `credentialLifetime`), `RegistrationApprovedV1`, `RegistrationDeniedV1`, `RegistrationClaimedV1` (`status`, `tenantId` of the account that decided) | get-registration (by `userCode`), the device flow's polling and claim |
@@ -108,6 +71,11 @@ sets it.
 
 ## The change stream: what the account's event stream carries
 
+The change stream is the one way a page, an agent or a node hears a change: a fold that changed a document ends by telling it,
+in one append, what they must re-read, and the reader re-reads through the API, under the API's rules. A message is told once
+its document has landed; where the reader finds it by a search (an order, a node, a workspace's people, the support thread, the
+cash history, the storage), the partition is made searchable first, so the re-read sees it. A refusal or a gap tells nothing.
+
 Every fact of the market that a person, an agent or a node reads is appended to the RabbitMQ stream
 `windlet-changes` (24 h, 512 MiB, 16 MiB segments, declared by writer and reader alike), one message per account that
 reads it: body `{tenantId, event}` with the CloudEvent (source `io.windlet.platform`, `correlationid` the order, `time` the
@@ -126,8 +94,8 @@ told to the account at all. A change to a workspace's people (opened, an invitat
 or refused, a member joined, removed or gone, a hand-over, a close) is told as `WorkspaceChanged` (`workspace`, its id, and
 `event`, the event's name without its version, correlated by the workspace; never an email, a role or a name) to the workspace's
 stream, to each person it concerns and to the accounts holding an invited email, in one append, after the workspace's own
-`AccountChanged` when it opens or is handed over; who holds the email is looked up only when someone will hear it (live, or a
-replayed fact past the stream's checkpoint, `IChangeStream.Tells`), the write buffers first: a search Elasticsearch did not answer
+`AccountChanged` when it opens or is handed over; who holds the email is looked up only when someone will hear it (a fact
+past the stream's checkpoint, `IChangeStream.Tells`; nobody when the stream is off), the write buffers first: a search Elasticsearch did not answer
 fails the event, which is tried again (so a close looks up before it takes its people out), and one it refused is logged, and the
 invited alone are not told. A change
 to one of the account's nodes but its state (registered, a key replaced or revoked, onboarding started, onboarded, opened,
@@ -141,7 +109,11 @@ the ordering account `OrderChanged` (`order`, `event`, correlated by the order),
 get-order. An agent's registration approved, denied or claimed tells the account that decided `RegistrationChanged` (`status`,
 `agent`, the label it gave itself, and `event`, correlated by the account; never the registration's id, its device code, nor the
 code it showed), so the approving page sees the agent take its key; an object stored or deleted tells the account
-`StorageChanged` (`event`, correlated by the account; never the object's key), so its agent re-reads get-storage. Every one of the market's facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
+`StorageChanged` (`event`, correlated by the account; never the object's key), so its agent re-reads get-storage. A message on
+the support thread is told as `FeedbackSubmitted` (the person's) or `SupportReplyPosted` (ours), `message_id` and `author`,
+correlated by the message, to the account and, with `account` added, to the admin feed; never its words. What came of an
+answer's email (`SupportReplyEmailed`, `SupportReplyEmailRejected`: `account`, `message_id`, `email`) and a closed account's
+thread leaving the inbox (`SupportThreadClosed`) are told to the admin feed alone. Every one of the market's facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
 feed Windlet.Api's admin lane reads): source `io.windlet.platform`, the data as it was before another account's node was made
 opaque, with `account` (the ordering account) and `node_id` (once placed) added and `args` never present, and no `windletnode` or
 `windletaudience`. `NodeStateChanged` on it carries `node_id` too, for every node whatever its account, and `NodeRegistered`
@@ -217,12 +189,13 @@ as the client maps them; a string is matched exactly on its `.keyword` sub-field
 cd src
 dotnet build Windlet.Synchroniser.slnx
 dotnet test Windlet.Synchroniser.slnx
-cd Synchroniser && dotnet run     # http://localhost:5185/synchub, GET /health (ASPNETCORE_URLS overrides)
+cd Synchroniser && dotnet run     # GET http://localhost:5185/health (ASPNETCORE_URLS overrides)
 ```
 
 `appsettings.json` + `appsettings.dev.json` (environment `dev`, which the launch profile sets): a local KurrentDB on `:2113`,
 Elasticsearch on `:9200` and RabbitMQ on `:5672` (`BUS_LINK`, the change stream) with the testbed's well-known local defaults. Without `ASPNETCORE_ENVIRONMENT` (an image) only
-`appsettings.json` and the environment are read, under the same names; no secret is ever committed. `CatchUpFrom` is 0: every start replays `$all` from the beginning over the index the last
+`appsettings.json` and the environment are read, under the same names; no secret is ever committed. `FleetTenantId` (default
+`fleet-001`) is the account that owns the platform's own nodes; Windlet.Api's setting of the same name must say the same. `CatchUpFrom` is 0: every start replays `$all` from the beginning over the index the last
 start left (1 resumes from the position stream, 2 starts live). While it does, what the API's gate lets a key in by and
 its device flow mints a key from (the Account, Administrator, Node, Registration and AdminRegistration documents), a
 workspace's people (Member, Membership, Invitation; the deletes of the first two too, `DeleteHeldUntilLive`, so a replayed removal never puts out someone who came back), and the

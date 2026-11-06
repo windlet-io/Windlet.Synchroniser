@@ -97,7 +97,7 @@ public class CatchUpFoldTests(Store store)
         public Projector(ElasticsearchClient client, string indexName, bool live, IPositionRepository? positions = null)
         {
             Repo = new PlatformDocumentRepo(client, indexName, live ? 0 : Buffered, NullLogger.Instance);
-            Service = new SynchroniserService(Repo, new FakePublisher(),
+            Service = new SynchroniserService(Repo,
                 new SyncroniserParams<PlatformDoc>(new object(), Repo, (object?)positions ?? new object(), new object(), "Windlet.Synchroniser.Platform", 0),
                 NullLogger.Instance);
         }

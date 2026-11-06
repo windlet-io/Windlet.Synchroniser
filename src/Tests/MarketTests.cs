@@ -8,8 +8,8 @@ using Windlet.Synchroniser.Tests.Fakes;
 namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
-/// Windlet.Market's orders and nodes: each folded onto its document in its account's partition, its page told on the hub, and
-/// the fact told on the account's events stream as BEST's CloudEvent, addressed to the node that must act on it.
+/// Windlet.Market's orders and nodes: each folded onto its document in its account's partition, and the fact told on the
+/// account's events stream as BEST's CloudEvent, addressed to the node that must act on it.
 /// </summary>
 public class MarketTests
 {
@@ -21,7 +21,6 @@ public class MarketTests
 
     private FakePlatformStore _store = null!;
     private RecordingLogger _log = null!;
-    private FakePublisher _hub = null!;
     private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
@@ -30,9 +29,8 @@ public class MarketTests
     {
         _store = new FakePlatformStore();
         _log = new RecordingLogger();
-        _hub = new FakePublisher();
         _stream = new FakeChangeStream();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
         _sut.StartLiveProcessing();
     }
 
@@ -79,7 +77,6 @@ public class MarketTests
         Fact("JobStarted", "f-1", new JsonObject { ["job"] = "job-7" }, T0.AddSeconds(5));
         Fact("JobFinished", "f-2", new JsonObject { ["job"] = "job-7" }, T0.AddSeconds(105));
         _stream.Appended.Clear();
-        _hub.Told.Clear();
         Metered(100, 100, "job", 40_000, T0.AddSeconds(105));
 
         Assert.Multiple(() =>
@@ -95,7 +92,6 @@ public class MarketTests
             var admin = ToldAdmin("RunMetered").Single().Envelope["data"]!.AsObject();
             Assert.That((admin["account"]!.GetValue<string>(), admin["node_id"]!.GetValue<string>(), admin["cost"]!.GetValue<decimal>()), Is.EqualTo((Orderer, NodeId, 0.04m)),
                 "the admin feed is told it as every order's fact, with the account and the node");
-            Assert.That(_hub.Told.Select(t => t.Message).OfType<OrderChanged>().Select(m => m.Event), Does.Contain(nameof(RunMeteredV1)));
         });
     }
 
@@ -144,7 +140,7 @@ public class MarketTests
             Assert.That(queued["data"]!["receipt"]!["price_per_second"]!.GetValue<double>(), Is.EqualTo(0.0004));
             Assert.That(queued["windletnode"], Is.Null);
         });
-        Assert.That(_hub.Told.Single().Message, Is.TypeOf<OrderChanged>());
+        Assert.That(_stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed).Select(a => a.Envelope["type"]!.GetValue<string>()), Is.EqualTo(new[] { "JobQueued" }));
         Assert.That(Order.HostMemoryBytes, Is.Null, "the first version has no host memory floor");
     }
 
@@ -309,7 +305,7 @@ public class MarketTests
                 "another account's node is opaque to the orderer: neither its name nor its device");
             Assert.That(placed[1].Envelope["data"]!["peer"]!.GetValue<string>(), Is.EqualTo("lab-a"), "the node's own copy names it");
         });
-        Assert.That(_hub.Told.Where(t => t.Message is OrderChanged).Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Orderer, Host }), "the operator's get-node lists it");
+        Assert.That(Told("NodeChanged").Select(t => (t.TenantId, t.Envelope["data"]!["event"]!.GetValue<string>())), Is.EqualTo(new[] { (Host, "JobPlaced") }), "the operator's get-node lists it");
         Send(new JobStoppingV1 { Reason = "stopped by its client", AskedAt = T0.AddSeconds(9) }, OrderId, Orderer, T0.AddSeconds(9));
         Assert.That(Told("JobStopping")[0].Envelope["data"]!["peer"], Is.Null);
     }
@@ -372,7 +368,6 @@ public class MarketTests
         Place();
         _stream.Appended.Clear();
         _stream.Positions.Clear();
-        _hub.Told.Clear();
         Send(new JobRequeuedV1 { NodeId = NodeId, Reason = "the node that ran it was stopped by its owner", Attempt = 2, RequeuedAt = T0.AddSeconds(20) }, OrderId, Orderer, T0.AddSeconds(20));
 
         Assert.Multiple(() =>
@@ -391,7 +386,7 @@ public class MarketTests
             Assert.That(queued.Envelope.ContainsKey("windletnode") || queued.Envelope["data"]!.AsObject().ContainsKey("peer"), Is.False, "the orderer is not told which node");
             Assert.That(ToldAdmin("JobQueued").Single().Envelope["data"]!["node_id"]!.GetValue<string>(), Is.EqualTo(NodeId), "the administrator sees which node failed it");
             Assert.That(_stream.Positions, Has.Count.EqualTo(1), "all it tells in one append");
-            Assert.That(_hub.Told.Where(t => t.Message is OrderChanged).Select(t => t.TenantId), Is.EqualTo(new[] { Orderer, Host }), "the operator's get-node no longer lists it");
+            Assert.That(Told("NodeChanged").Select(t => (t.TenantId, t.Envelope["data"]!["event"]!.GetValue<string>())), Is.EqualTo(new[] { (Host, "JobRequeued") }), "the operator's get-node no longer lists it");
         });
 
         _stream.Appended.Clear();
@@ -462,7 +457,8 @@ public class MarketTests
             Assert.That(changed["correlationid"]!.GetValue<string>(), Is.EqualTo(NodeId), "the node reads its own state by its id");
             Assert.That((changed["data"]!["node"]!.GetValue<string>(), changed["data"]!["state"]!.GetValue<string>()), Is.EqualTo(("lab-a", "up")));
         });
-        Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.State), Is.EqualTo(new[] { "registered", "up" }));
+        Assert.That(_stream.Appended.Where(a => a.TenantId == Host).Select(a => a.Envelope["type"]!.GetValue<string>()), Is.EqualTo(new[] { "NodeChanged", "NodeStateChanged" }),
+            "registered, then up: the state is told as its own fact");
     }
 
     [Test]
@@ -514,8 +510,6 @@ public class MarketTests
             Is.EqualTo(((string?)"retired", (string?)null, (DateTime?)T0.AddMinutes(5), T0.AddMinutes(5))));
         Assert.That((Node().KeyCreatedAt, Node().KeyRevokedAt), Is.EqualTo(((DateTime?)T0.AddMinutes(2), (DateTime?)T0.AddMinutes(5))), "the key it held ends with the node, and is still known to have been issued");
 
-        Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.Event),
-            Is.EqualTo(new[] { "NodeOnboardingStartedV1", "NodeOnboardingStartedV1", "NodeOnboardedV1", "NodeOpenedV1", "NodeClosedV1", "NodeRetiredV1" }));
         var own = _stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed).ToList();
         Assert.That(own.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>(), a.Envelope["data"]!["event"]!.GetValue<string>())),
             Is.EqualTo(new[] { "NodeOnboardingStarted", "NodeOnboardingStarted", "NodeOnboarded", "NodeOpened", "NodeClosed", "NodeRetired" }.Select(e => (Host, "NodeChanged", e))),
@@ -633,12 +627,11 @@ public class MarketTests
     // ── a replay ──
 
     [Test]
-    public async Task A_replay_folds_the_same_documents_and_offers_every_fact_to_the_stream_at_its_position_while_the_hub_hears_nothing_live()
+    public async Task A_replay_folds_the_same_documents_and_offers_every_fact_to_the_stream_at_its_position()
     {
         var store = new FakePlatformStore();
-        var hub = new FakePublisher();
         var stream = new FakeChangeStream();
-        var catchingUp = new SynchroniserService(store, hub, Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
+        var catchingUp = new SynchroniserService(store, Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
         Task Replay(object evt, string correlationId, string tenant, DateTime at, ulong position)
         {
             var (data, meta) = Events.Of(evt, correlationId, tenant, at);
@@ -660,7 +653,6 @@ public class MarketTests
                 (Orderer, "JobPlaced"), (Host, "JobPlaced"), (Host, "NodeChanged"), (SynchroniserService.AdminFeed, "JobPlaced"),
                 (Host, "NodeStateChanged"), (SynchroniserService.AdminFeed, "NodeStateChanged")
             }), "the placement's copies go in the one append, the admin feed's last");
-        Assert.That(hub.Told.All(t => !t.Live), Is.True);
     }
 
     [Test]
@@ -668,7 +660,7 @@ public class MarketTests
     {
         var store = new FakePlatformStore();
         var stream = new FakeChangeStream();
-        var catchingUp = new SynchroniserService(store, new FakePublisher(), Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
+        var catchingUp = new SynchroniserService(store, Events.Params(store, "Windlet.Synchroniser.Platform"), _log, stream);
         var refreshedByThen = -1;
         stream.OnLive = () => refreshedByThen = store.MadeSearchable.Count;
         var (data, meta) = Events.Of(new JobQueuedV1 { TenantId = Orderer, Size = "gpu-24g", Image = "i", MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.0004, Currency = "EUR", QueuedAt = T0 }, OrderId, Orderer, T0);

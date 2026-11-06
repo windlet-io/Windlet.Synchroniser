@@ -19,7 +19,6 @@ public class CashTests
 
     private FakePlatformStore _store = null!;
     private RecordingLogger _log = null!;
-    private FakePublisher _hub = null!;
     private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
@@ -28,9 +27,8 @@ public class CashTests
     {
         _store = new FakePlatformStore();
         _log = new RecordingLogger();
-        _hub = new FakePublisher();
         _stream = new FakeChangeStream();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
         _sut.StartLiveProcessing();
         _store.Index(new PlatformDoc { Id = Tenant, DocType = DocTypes.Account, TenantId = Tenant }, Tenant);
         _store.MadeSearchable.Clear();
@@ -118,7 +116,6 @@ public class CashTests
             Assert.That(feed["type"]!.GetValue<string>(), Is.EqualTo("CashGranted"));
             Assert.That(feed["data"]!.ToJsonString(), Is.EqualTo($$"""{"grant_id":"g-1","amount":25000000,"balance":25000000,"reason":"beta credit","account":"{{Tenant}}","granted_by":"{{Admin}}"}"""));
             Assert.That(searchableWhenTold.First(), Does.Contain(Tenant), "searchable before the stream hears it");
-            Assert.That(_hub.Told.Select(t => t.Message).OfType<AccountChanged>().Single().Event, Is.EqualTo(nameof(CashGrantedV1)));
         });
     }
 
@@ -129,7 +126,6 @@ public class CashTests
         await Grant("g-2", 1_000_000, T0.AddMinutes(1), 200);
         _stream.Appended.Clear();
         _stream.Positions.Clear();
-        _hub.Told.Clear();
 
         await Grant("g-1", 25_000_000, T0, 100);
 
@@ -137,7 +133,6 @@ public class CashTests
         {
             Assert.That(_stream.Appended.Select(t => t.Envelope["data"]!["balance"]!.GetValue<long>()), Is.EqualTo(new[] { 25_000_000L, 25_000_000L }));
             Assert.That(_stream.Positions.First(), Is.EqualTo(new Position(100, 100)), "the stream's own checkpoint decides whether it tells it again");
-            Assert.That(_hub.Told, Is.Empty, "a catch-up tells the hub nothing");
         });
     }
 
@@ -315,7 +310,6 @@ public class CashTests
             Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(48_750_000));
             Assert.That((fact.DocType, fact.CashFactType, fact.CashRef, fact.CashAmount, fact.CashBalance, fact.SenderId, fact.SenderKind),
                 Is.EqualTo((DocTypes.CashFact, (string?)"CashDrawn", (string?)Order, (long?)-1_250_000, (long?)48_750_000, (string?)"system:funding-pm", (string?)"system")));
-            Assert.That(_hub.Told.Select(t => t.Message).OfType<AccountChanged>().Select(m => m.Event), Does.Contain(nameof(CashDrawnV1)));
         });
     }
 
@@ -361,8 +355,8 @@ public class CashTests
         Assert.Multiple(() =>
         {
             Assert.That((order.DocType, order.DrawnMillionths, order.Phase), Is.EqualTo((DocTypes.Order, (long?)1_250_000, (string?)"ended")));
-            var told = _hub.Told.Select(t => t.Message).OfType<OrderChanged>().Single();
-            Assert.That((told.OrderId, told.Event), Is.EqualTo((Order, nameof(CashDrawnV1))));
+            var told = _stream.Appended.Single(t => t.TenantId == Tenant).Envelope;
+            Assert.That((told["type"]!.GetValue<string>(), told["correlationid"]!.GetValue<string>()), Is.EqualTo(("CashDrawn", Order)), "the draw's own fact, correlated by the order");
         });
     }
 
@@ -375,7 +369,7 @@ public class CashTests
         {
             Assert.That(_store[SynchroniserService.CashId, Tenant].CashBalance, Is.EqualTo(-1_250_000));
             Assert.That(_store.OfType(DocTypes.Order), Is.Empty, "no phantom order");
-            Assert.That(_hub.Told.Select(t => t.Message).OfType<OrderChanged>(), Is.Empty);
+            Assert.That(_stream.Appended.Select(t => t.Envelope["type"]!.GetValue<string>()), Has.None.EqualTo("OrderChanged"));
         });
     }
 

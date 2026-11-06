@@ -18,7 +18,7 @@ public class TenantSettingTests
 
     private FakePlatformStore _store = null!;
     private RecordingLogger _log = null!;
-    private FakePublisher _hub = null!;
+    private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
     [SetUp]
@@ -26,13 +26,13 @@ public class TenantSettingTests
     {
         _store = new FakePlatformStore();
         _log = new RecordingLogger();
-        _hub = new FakePublisher();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, new FakeChangeStream());
+        _stream = new FakeChangeStream();
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
         _sut.StartLiveProcessing();
         var (data, meta) = Events.Of(new IndividualOnboardedV1 { Email = "ada@example.com", OnboardedAt = T0.AddDays(-1) }, Tenant, Tenant, T0.AddDays(-1));
         _sut.ProcessEventAppeared(nameof(IndividualOnboardedV1), data, meta);
         _store.MadeSearchable.Clear();
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
     }
 
     private void Set(string value, DateTime at, string name = Upgrades, string tenant = Tenant)
@@ -46,14 +46,14 @@ public class TenantSettingTests
     public void A_price_an_administrator_set_is_told_on_the_admin_feed_and_never_on_the_accounts_stream()
     {
         var changes = new FakeChangeStream();
-        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        var sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
         sut.StartLiveProcessing();
         var evt = new TenantSettingSetV1 { Name = "price.small.consumer.base", Value = "20000", SetAt = T0 };
         var (data, meta) = Events.Of(evt, Tenant, Tenant, T0, new Dictionary<string, string> { ["sender-id"] = "admin-1", ["sender-kind"] = "admin" });
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
 
         var told = changes.Appended.Single();
-        Assert.That(_hub.Told.Select(t => t.Message).OfType<AccountChanged>(), Is.Empty, "a price is told to the account nowhere, its hub group included");
+        Assert.That(changes.Appended.Where(t => t.TenantId == Tenant), Is.Empty, "a price is told to the account nowhere, not even as AccountChanged");
         Assert.Multiple(() =>
         {
             Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AccountPriceSet"));
@@ -69,7 +69,7 @@ public class TenantSettingTests
     public void An_accounts_own_value_of_a_platform_setting_an_administrator_set_is_told_on_the_admin_feed_as_a_setting()
     {
         var changes = new FakeChangeStream();
-        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        var sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
         sut.StartLiveProcessing();
         var evt = new TenantSettingSetV1 { Name = "registry.quota_bytes", Value = "107374182400", SetAt = T0 };
         var (data, meta) = Events.Of(evt, Tenant, Tenant, T0, new Dictionary<string, string> { ["sender-id"] = "admin-1", ["sender-kind"] = "admin" });
@@ -95,7 +95,7 @@ public class TenantSettingTests
     public void An_accounts_own_registry_quota_is_told_whoever_sent_it()
     {
         var changes = new FakeChangeStream();
-        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        var sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
         sut.StartLiveProcessing();
         var (data, meta) = Events.Of(new TenantSettingSetV1 { Name = "registry.quota_bytes", Value = "default", SetAt = T0 }, Tenant, Tenant, T0,
             new Dictionary<string, string> { ["sender-id"] = "platform", ["sender-kind"] = "system" });
@@ -109,7 +109,7 @@ public class TenantSettingTests
     public void A_setting_that_is_no_price_nor_a_platform_setting_tells_the_admin_feed_nothing_whoever_sent_it()
     {
         var changes = new FakeChangeStream();
-        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        var sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
         sut.StartLiveProcessing();
         var (data, meta) = Events.Of(new TenantSettingSetV1 { Name = Upgrades, Value = "automatic", SetAt = T0 }, Tenant, Tenant, T0);
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
@@ -138,11 +138,15 @@ public class TenantSettingTests
     [Test]
     public void The_account_is_told_once_the_setting_is_searchable()
     {
+        var searchableWhenTold = new List<string[]>();
+        _stream.OnAppend = (_, _) => searchableWhenTold.Add(_store.MadeSearchable.ToArray());
+
         Set("automatic", T0);
 
-        var told = _hub.Told.Select(t => t.Message).OfType<AccountChanged>().Single();
-        Assert.That((told.TenantId, told.Event, told.Applies), Is.EqualTo((Tenant, nameof(TenantSettingSetV1), T0)));
-        Assert.That(_store.MadeSearchable, Does.Contain(Tenant));
+        var told = _stream.Appended.Single().Envelope;
+        Assert.That((_stream.Appended.Single().TenantId, told["type"]!.GetValue<string>(), told["data"]!["event"]!.GetValue<string>(), told["time"]!.GetValue<string>()),
+            Is.EqualTo((Tenant, "AccountChanged", "TenantSettingSet", T0.ToString("O"))));
+        Assert.That(searchableWhenTold.Single(), Does.Contain(Tenant));
     }
 
     [Test]
@@ -151,13 +155,13 @@ public class TenantSettingTests
         var id = SynchroniserService.TenantSettingId(Upgrades);
         var (data, meta) = Events.Of(new FeedbackSubmittedV1 { FeedbackId = id, Message = "hello" }, Tenant, Tenant, T0);
         _sut.ProcessEventAppeared(nameof(FeedbackSubmittedV1), data, meta);
-        _hub.Told.Clear();
+        _stream.Appended.Clear();
 
         Set("automatic", T0.AddMinutes(1));
 
         var doc = _store[id, Tenant];
         Assert.That((doc.DocType, doc.Message, doc.SettingValue), Is.EqualTo((DocTypes.Feedback, (string?)"hello", (string?)null)));
-        Assert.That(_hub.Told, Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
     }
 
     [Test]
@@ -166,6 +170,6 @@ public class TenantSettingTests
         Set("automatic", T0, tenant: "never-onboarded");
 
         Assert.That(_store.TryGet(SynchroniserService.TenantSettingId(Upgrades), "never-onboarded", out _), Is.False);
-        Assert.That(_hub.Told, Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
     }
 }

@@ -20,7 +20,6 @@ public class StorageTests
     private static readonly DateTime T0 = new(2026, 10, 29, 9, 0, 0, DateTimeKind.Utc);
 
     private FakePlatformStore _store = null!;
-    private FakePublisher _hub = null!;
     private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
@@ -28,9 +27,8 @@ public class StorageTests
     public void Setup()
     {
         _store = new FakePlatformStore();
-        _hub = new FakePublisher();
         _stream = new FakeChangeStream();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), new RecordingLogger(), _stream);
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), new RecordingLogger(), _stream);
         _sut.StartLiveProcessing();
     }
 
@@ -344,7 +342,7 @@ public class StorageTests
 
         var doc = _store[IdOf("data/a.csv"), Orderer];
         Assert.That((doc.DocType, doc.Name, doc.ObjectBytes, doc.StoredAt, doc.ObjectUpload), Is.EqualTo((DocTypes.StorageObject, "data/a.csv", (long?)400, (DateTime?)T0.AddSeconds(1), (string?)"up2")), "the upload that stored it, which a delete names");
-        Assert.That(_hub.Told.Select(t => t.Message).OfType<StorageChanged>(), Is.Not.Empty);
+        Assert.That(Told("StorageChanged"), Is.Not.Empty);
 
         Send(new ObjectDeletedV1 { Key = "data/a.csv", Bytes = 400, DeletedAt = T0.AddSeconds(2) }, Orderer, Orderer, T0.AddSeconds(2));
         Assert.That(_store.OfType(DocTypes.StorageObject), Is.Empty);

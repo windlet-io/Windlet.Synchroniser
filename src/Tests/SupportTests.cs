@@ -16,7 +16,6 @@ public class SupportTests
 
     private FakePlatformStore _store = null!;
     private RecordingLogger _log = null!;
-    private FakePublisher _hub = null!;
     private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
@@ -25,14 +24,13 @@ public class SupportTests
     {
         _store = new FakePlatformStore();
         _log = new RecordingLogger();
-        _hub = new FakePublisher();
         _stream = new FakeChangeStream();
         _sut = Service();
         _sut.StartLiveProcessing();
         _store.Index(new PlatformDoc { Id = Tenant, DocType = DocTypes.Account, TenantId = Tenant }, Tenant);
     }
 
-    private SynchroniserService Service() => new(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
+    private SynchroniserService Service() => new(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
 
     private Task Fold<T>(T e, DateTime at, ulong position, string sender = Tenant, string kind = "person") where T : class
     {
@@ -140,7 +138,6 @@ public class SupportTests
             Assert.That((feed[1]["data"]!["account"]!.GetValue<string>(), feed[1]["data"]!["author"]!.GetValue<string>()), Is.EqualTo((Tenant, "support")));
             var told = string.Join(' ', _stream.Appended.Select(t => t.Envelope.ToJsonString()));
             Assert.That(told, Does.Not.Contain("my job never started").And.Not.Contain("looking now").And.Not.Contain(Admin));
-            Assert.That(_hub.Told.Where(t => t.Message is SupportMessageChanged).Select(t => t.TenantId), Is.EqualTo(new[] { Tenant, Tenant }));
         });
     }
 

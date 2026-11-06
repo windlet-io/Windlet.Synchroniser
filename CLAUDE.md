@@ -21,28 +21,27 @@ projects and how to run it is [`README.md`](README.md). In short:
 - Adding a projection step: (1) the event's POCO in `Contracts/Events/<Category>.cs`, in the component's shape, only what
   a projection reads; (2) a handler in `SynchroniserService.CreateHandlers()`: `EventContext.From(metadata)` → `ToEvent<T>()`
   → load the document to fold onto (`Load` checks its `DocType`) or make it → set flat fields → `Indexer.Index(doc,
-  partition)` → tell the account's group; (3) a test in `Tests/PlatformTests.cs` through `Send(evt, correlationId, tenant)`, and in
+  partition)` → tell the change stream, in one append (`_changes.Append(Recorded, [...])`); (3) a test in `Tests/PlatformTests.cs` through `Send(evt, correlationId, tenant)`, and in
   `Tests/CatchUpFoldTests.cs` when the fold reads what an earlier event wrote; (4) the README's doctype table and, when the
   API reads a new field, its "What Windlet.Api's data reader queries".
 - The account is the partition: `tenant-id`, else the stream's `$correlationId` (both name the account on every event of
   an account's stream, a claimed key's included). What belongs to nobody yet is in `platform-001`. A fact for a document
   never declared is logged and skipped; an event a query needs that no component raises is named in the README, never
   invented.
-- THE RULE, every state change is told: a fold that changed a document ends with
-  `_publisherService.PublishToTenant(account, message, LiveProcessingStarted)` to the owning account's group (a message type in
-  `Core/IPublishService.cs`; the type's name is the SignalR method the page listens for). Ids, a status, the event's name and
-  when, nothing else (`PlatformTests` pins the message types' properties); where the page reads by a search, the partition is
-  made searchable first (`Indexer.WaitForIndex`, live only). A refusal or a gap tells nothing. The market's facts, and a change to the account
-  itself as `AccountChanged`, to one of its nodes (or another account's order on it) as `NodeChanged`, to a workspace's people as `WorkspaceChanged`, to an
-  order with no fact of its own as `OrderChanged`, to a registration as `RegistrationChanged` and to its storage as `StorageChanged`, are also told on the change stream (`IChangeStream`, `windlet-changes`): every fact is offered with its store
-  position, replay included, and the stream tells what is after its own checkpoint (`ChangeQueue`), so a restart tells on
-  from where telling stopped; all an event tells goes in one append. What a node must act on is
-  addressed to it (`windletnode`, and `windletaudience: node` on another account's copy), and the orderer's copy of a
-  fact about another account's node names neither the node nor its device. The hub (`Hubs/WindletHub.cs`)
-  joins a connection only to its own account's group or a workspace it is a member of; never widen it without a test.
+- THE RULE, every state change is told: a fold that changed a document ends by telling the change stream (`IChangeStream`,
+  `windlet-changes`, which Windlet.Api serves as each account's BEST event stream), in one append, what a page or an agent
+  must re-read: the market's facts as data, and a change to the account itself as `AccountChanged`, to one of its nodes (or
+  another account's order on it) as `NodeChanged`, to a workspace's people as `WorkspaceChanged`, to an order with no fact of
+  its own as `OrderChanged`, to a registration as `RegistrationChanged` and to its storage as `StorageChanged`: ids, a status,
+  the event's name and when, never a secret. The stream is the one way a page or an agent hears a change. Where the reader
+  finds it by a search, the partition is made searchable before the append (`Indexer.WaitForIndex`, live only). A refusal or
+  a gap tells nothing. Every fact is offered with its store position, replay included, and the stream tells what is after its
+  own checkpoint (`ChangeQueue`), so a restart tells on from where telling stopped. What a node must act on is addressed to
+  it (`windletnode`, and `windletaudience: node` on another account's copy), and the orderer's copy of a fact about another
+  account's node names neither the node nor its device.
 - Every read a fold depends on goes through the store (`TryGet`, `Find`, and `FindEverywhere` for who an invitation is for,
   every partition and every buffer), the write buffer first: never `MyElasticClient` around it. Who an invitation is for decides
-  no document, only says who to tell, and is looked up only when someone will hear it (live, or past the change stream's
+  no document, only says who to tell, and is looked up only when someone will hear it (past the change stream's
   checkpoint); an unanswered search tries the fold again, so a fold whose writes change what it reads (a close) looks up first. `CatchUpFrom` is 0 everywhere: every start replays the whole history, and what the key gate reads (accounts,
   administrators, nodes, registrations, a workspace's people) and the platform's and an account's settings wait in the buffer for the hand-over (`HeldUntilLive`), never a catch-up flush.
 - No secret anywhere: a key is its hash, a registration id (a device code) never reaches a log line, the settings come from

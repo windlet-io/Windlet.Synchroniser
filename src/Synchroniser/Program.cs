@@ -1,6 +1,5 @@
 using Windlet.Synchroniser.Contracts;
 using Windlet.Synchroniser.Core;
-using Windlet.Synchroniser.Hubs;
 using Windlet.Synchroniser.Services;
 
 namespace Windlet.Synchroniser;
@@ -8,8 +7,8 @@ namespace Windlet.Synchroniser;
 /// <summary>
 /// Windlet.Synchroniser: the projector. Every read model Windlet.Api's data reader serves is written HERE, from the
 /// components' events on the event store (one projection service, one index every account shares, its own position),
-/// never by the components themselves. Right after a projection lands the account's SignalR group (/synchub) is told what
-/// changed, so a page that is open re-reads.
+/// never by the components themselves. Once a projection lands and is searchable, what changed is told on the change stream
+/// (`windlet-changes`, which Windlet.Api serves as each account's BEST event stream), so a page or an agent re-reads.
 /// </summary>
 public class Program
 {
@@ -24,15 +23,8 @@ public class Program
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
         var settings = BuildConfig().Get<Settings>() ?? new Settings();
-        var origins = settings.AllowedOrigins.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton<ICertManager, CertManager>();
-        builder.Services.AddHankoSession(settings);
-        builder.Services.AddSignalR();
-        builder.Services.AddSingleton<IWorkspaceMembers, ElasticWorkspaceMembers>();
-        builder.Services.AddSingleton<HubConnections>();
-        builder.Services.AddSingleton<IPublishService, SignalRPublishService>();
         builder.Services.AddSingleton<RabbitChangeStream>();
         builder.Services.AddSingleton<IChangeStream>(p => p.GetRequiredService<RabbitChangeStream>());
         builder.Services.AddHostedService(p => p.GetRequiredService<RabbitChangeStream>());
@@ -40,14 +32,9 @@ public class Program
         builder.Services.AddHostedService(p => p.GetRequiredService<WorkerGrpc>());
 
         var app = builder.Build();
-        app.UseCors();
-        app.UseAuthentication();
         app.MapGet("/health", () => "OK");
-        // A WebSocket keeps the principal it opened with: close it when the session expires, and the UI's reconnect is judged
-        // on the session it has then.
-        app.MapHub<WindletHub>("/synchub", options => options.CloseOnAuthenticationExpiration = true);
-        app.Services.GetRequiredService<ILogger<Program>>().LogInformation("Projecting '{Prefix}*' into {Index}; hub at /synchub, origins {Origins}; GET /health",
-            settings.StreamPrefix, settings.PlatformElasticSearchIndex, string.Join(' ', origins));
+        app.Services.GetRequiredService<ILogger<Program>>().LogInformation("Projecting '{Prefix}*' into {Index}; GET /health",
+            settings.StreamPrefix, settings.PlatformElasticSearchIndex);
         app.Run();
     }
 

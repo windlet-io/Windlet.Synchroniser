@@ -1,6 +1,6 @@
 # Windlet.Synchroniser: the rules every change is held to
 
-Windlet.Synchroniser is the projector: the only writer of Windlet's read model and the live-update hub. How a change
+Windlet.Synchroniser is the projector: the only writer of Windlet's read model and of the change stream that tells what changed. How a change
 gets from a requirement to production, for the five Windlet repositories together, is the workspace's lifecycle,
 [`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md); these are the rules of this
 repository's own that it holds every change to, and what its reviewer reads with it.
@@ -9,10 +9,10 @@ repository's own that it holds every change to, and what its reviewer reads with
 
 - This service is the only writer of Windlet's read model: it sends no command. A component appends events; the API reads
   the documents.
-- Every state change is told: a fold that changed a document tells the owning account's group on the hub (`/synchub`) once
-  the document has landed, ids and a status only, never data and never a secret. The hub opens an account's group only to a
-  Hanko session that may see that account.
-- The market's facts are told a second time, as data, on the change stream (`IChangeStream`, the RabbitMQ stream
+- Every state change is told: a fold that changed a document ends by telling the change stream, in one append, what a page
+  or an agent must re-read, once the document has landed and, where its reader searches, is searchable; never a secret. The
+  change stream is the one way a page, an agent or a node hears a change.
+- The market's facts are told as data on the change stream (`IChangeStream`, the RabbitMQ stream
   `windlet-changes` the API serves as the account's events), live once the document is searchable, and after a restart
   from the stream's own checkpoint (`windlet-changes-position`, moved only once the broker holds the event), never "live
   only": what a node
@@ -22,7 +22,7 @@ repository's own that it holds every change to, and what its reviewer reads with
   itself is told to it as `AccountChanged` (the event's name, unversioned, and when, never its data), never a `price.` setting,
   a change to one of its nodes but its state as `NodeChanged` (the node's name and the event's name, never its key), and a
   change to a workspace's people as `WorkspaceChanged` (the workspace's id and the event's name, never an email) to the workspace,
-  each person it concerns and the accounts an invitation is for, looked up by its email only when the stream or the hub will tell it.
+  each person it concerns and the accounts an invitation is for, looked up by its email only when someone will hear it: an event past the change stream's checkpoint.
   Another account's order moving on a node (placed, a node fact, a stop, an end, requeued off it; never its metering, landings,
   port or output) is `NodeChanged` to the node's account, never naming the order; an
   order's fold with no fact of its own is `OrderChanged` (the order's id and the event's name); a registration decided or claimed

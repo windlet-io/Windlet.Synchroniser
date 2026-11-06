@@ -48,7 +48,7 @@ public static class ChangeStreams
 /// a restart tells on from there, the replay's facts after it included. A broker that restarts or is down holds the events in
 /// the queue and they go once it is back, in order, each under its id (a retry after a lost confirmation appends it again under
 /// the same id). An event dropped from a full queue stops the checkpoint, and once the queue has drained this host stops, so its
-/// next start tells again from there. The hub's pages never wait on it. BUS_LINK unset: off.
+/// next start tells again from there. A fold never waits on the broker. BUS_LINK unset: off.
 /// </summary>
 public sealed class RabbitChangeStream : BackgroundService, IChangeStream
 {

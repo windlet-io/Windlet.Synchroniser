@@ -18,7 +18,6 @@ public class PlatformSettingTests
 
     private FakePlatformStore _store = null!;
     private RecordingLogger _log = null!;
-    private FakePublisher _hub = null!;
     private FakeChangeStream _stream = null!;
     private SynchroniserService _sut = null!;
 
@@ -27,9 +26,8 @@ public class PlatformSettingTests
     {
         _store = new FakePlatformStore();
         _log = new RecordingLogger();
-        _hub = new FakePublisher();
         _stream = new FakeChangeStream();
-        _sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
         _sut.StartLiveProcessing();
         _store.MadeSearchable.Clear();
     }
@@ -68,7 +66,7 @@ public class PlatformSettingTests
             Assert.That(told.Envelope["correlationid"]!.GetValue<string>(), Is.EqualTo(Quota));
             Assert.That(told.Envelope["data"]!.ToJsonString(), Is.EqualTo($$"""{"name":"{{Quota}}","value":"107374182400","set_by":"{{Admin}}"}"""));
             Assert.That(searchableWhenTold.Single(), Does.Contain(Platform), "searchable before the feed hears it");
-            Assert.That(_hub.Told, Is.Empty, "no account's pages hear a platform setting");
+            Assert.That(_stream.Appended.Select(t => t.TenantId), Is.All.EqualTo(SynchroniserService.AdminFeed), "no account hears a platform setting");
         });
     }
 
@@ -92,7 +90,7 @@ public class PlatformSettingTests
             Assert.That(told.Envelope["correlationid"]!.GetValue<string>(), Is.EqualTo(Admin));
             Assert.That(told.Envelope["data"]!.ToJsonString(), Is.EqualTo($$"""{"admin":"{{Admin}}"}"""));
             Assert.That(searchableWhenTold.Single(), Does.Contain(Platform), "searchable before the feed hears it");
-            Assert.That(_hub.Told, Is.Empty, "no account's pages hear an administrator's key");
+            Assert.That(_stream.Appended.Select(t => t.TenantId), Is.All.EqualTo(SynchroniserService.AdminFeed), "no account hears an administrator's key");
         });
     }
 

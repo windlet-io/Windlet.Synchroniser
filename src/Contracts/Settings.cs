@@ -5,7 +5,7 @@ namespace Windlet.Synchroniser.Contracts;
 /// (<see cref="PlatformElasticSearchIndex"/>) shared by every account, each document carrying its partition: the
 /// Elasticsearch Windlet writes to is shared with DotQuant and Sudio and near its shard limit, so Windlet takes one index,
 /// never one per account. The position stream is prefixed `windlet-` so it never collides with the siblings' on a shared
-/// event store. The hub this host serves tells a page signed in with its Hanko session what changed on its account.
+/// event store.
 /// </summary>
 public class Settings
 {
@@ -34,14 +34,4 @@ public class Settings
 
     /// <summary>The change stream's checkpoint: the store's position of the last event the broker holds, so a restart tells on from there.</summary>
     public string ChangesPositionStreamName { get; set; } = "windlet-changes-position";
-
-    /// <summary>Comma-separated browser origins allowed to open the SignalR hub (/synchub): the site's pages.</summary>
-    public string AllowedOrigins { get; set; } = "https://windlet.io,https://www.windlet.io";
-
-    /// <summary>The Hanko project whose sessions open the hub: a connection joins only the group of an account its person may see.
-    /// Empty = no session is accepted, so nobody joins anything.</summary>
-    public string HankoIssuer { get; set; } = string.Empty;
-    /// <summary>Comma-separated audiences a session may carry, any one of them accepted.</summary>
-    public string HankoAudience { get; set; } = string.Empty;
-    public string HankoJwksEndpoint { get; set; } = string.Empty;
 }

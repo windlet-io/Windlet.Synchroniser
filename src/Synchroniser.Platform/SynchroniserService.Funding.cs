@@ -175,9 +175,8 @@ public partial class SynchroniserService
                 CashPosition = (long?)position?.CommitPosition ?? cash?.CashPosition,
                 CashPreparePosition = (long?)position?.PreparePosition ?? cash?.CashPreparePosition
             }, account);
+            // The history is read by a search, which lags a write by a refresh: searchable before its own fact is told below.
             if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-            // Its own fact goes on the account's stream below, which is what the cash shown follows: the hub alone here.
-            _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = eventName, Applies = at }, LiveProcessingStarted);
         }
         _changes.Append(Recorded, told(account, balance));
     }

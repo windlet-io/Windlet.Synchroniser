@@ -9,8 +9,7 @@ using Market = Windlet.Synchroniser.Contracts.Events.Market;
 namespace Windlet.Synchroniser.Platform;
 
 /// <summary>
-/// Windlet.Market's orders and nodes, folded onto their documents and TOLD twice: the account's SignalR group hears what moved
-/// (ids, a phase or a state, the event's name), and the account's events stream (<see cref="IChangeStream"/>,
+/// Windlet.Market's orders and nodes, folded onto their documents and TOLD: the account's events stream (<see cref="IChangeStream"/>,
 /// behavioralstate/spec#124) carries the fact itself as BEST's CloudEvent of its own type. A fact a node must act on (its
 /// placement, a stop, the end of what it runs) is addressed to it: by the CloudEvents extension <c>windletnode</c> (the node's
 /// id) on the ordering account's stream when the node is that account's own, else told a second time on the node's account,
@@ -309,8 +308,6 @@ public partial class SynchroniserService
             Unplaced(doc);
             Indexer.Index(doc, account);
             TellOrder(doc, nameof(Market.JobRequeuedV1));
-            if (attempt["node_tenant_id"]?.GetValue<string>() is { Length: > 0 } left && left != account)
-                _publisherService.PublishToTenant(left, new OrderChanged { TenantId = left, OrderId = doc.Id, Phase = OrderPhases.Queued, Event = nameof(Market.JobRequeuedV1), Applies = at }, LiveProcessingStarted);
         }
         else if (attempt is null)
         {
@@ -561,10 +558,10 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// The ordering account's pages hear the order moved; so do the pages of the node's operator, whose get-node lists it. Returned:
-    /// what the change stream tells that operator, for the caller's one append, when the node is another account's (a node of the
-    /// orderer's own account is told the order's facts themselves) and the fold moves what get-node lists of it (<see cref="OperatorHears"/>):
-    /// never its metering, its landings, its port or its output, which are the renter's.
+    /// The order made searchable before its fold is told. Returned: what the change stream tells the node's operator, whose get-node
+    /// lists the order, for the caller's one append, when the node is another account's (a node of the orderer's own account is told
+    /// the order's facts themselves) and the fold moves what get-node lists of it (<see cref="OperatorHears"/>): never its metering,
+    /// its landings, its port or its output, which are the renter's.
     /// </summary>
     private AccountEvent[] TellOrder(PlatformDoc doc, string eventName)
     {
@@ -572,9 +569,7 @@ public partial class SynchroniserService
         // The API reads an order by a search, which lags a write by a refresh: searchable before anyone is told, so a node that
         // hears JobPlaced and reports at once finds its order placed, and a reader told it ended reads it ended.
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-        _publisherService.PublishToTenant(account, new OrderChanged { TenantId = account, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
         if (doc.NodeTenantId is not { Length: > 0 } operatorAccount || operatorAccount == account) return [];
-        _publisherService.PublishToTenant(operatorAccount, new OrderChanged { TenantId = operatorAccount, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
         return doc.NodeId is { Length: > 0 } node && OperatorHears.Contains(Unversioned(eventName)) ? [OperatorNodeChangedOn(operatorAccount, node, doc.NodeName, eventName, doc.Applies)] : [];
     }
 
@@ -792,7 +787,6 @@ public partial class SynchroniserService
     {
         // A node's key and its state are read by a search too: searchable before the key is answered or the state told.
         if (LiveProcessingStarted) Indexer.WaitForIndex(doc.TenantId);
-        _publisherService.PublishToTenant(doc.TenantId!, new NodeChanged { TenantId = doc.TenantId!, Node = doc.Name ?? string.Empty, State = doc.State ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
         _changes.Append(Recorded, told);
     }
 

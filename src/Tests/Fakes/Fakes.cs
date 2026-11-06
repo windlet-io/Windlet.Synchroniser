@@ -72,15 +72,6 @@ public class FakePlatformStore : InMemoryStore<PlatformDoc>, IPlatformDataReader
     }
 }
 
-/// <summary>What the projection told which account's group, and whether it was live (the real publisher drops what is not).</summary>
-public class FakePublisher : IPublishService
-{
-    public List<(string TenantId, object Message, bool Live)> Told { get; } = [];
-    public void PublishToTenant(string tenantId, object msg, bool liveProcessingStarted) => Told.Add((tenantId, msg, liveProcessingStarted));
-    public List<(string Person, string Group)> RemovedFromGroups { get; } = [];
-    public void RemoveFromGroup(string personId, string group, bool liveProcessingStarted) => RemovedFromGroups.Add((personId, group));
-}
-
 /// <summary>Builds the (data, metadata) pair a projection receives, the way Evento writes them: PascalCase data, `$correlationId` / `$applies` / `tenant-id` metadata.</summary>
 public static class Events
 {
@@ -102,6 +93,9 @@ public class FakeChangeStream : IChangeStream
 {
     public List<(string TenantId, System.Text.Json.Nodes.JsonObject Envelope)> Appended { get; } = [];
     public List<KurrentDB.Client.Position?> Positions { get; } = [];
+    /// <summary>Each message appended as (account, its type, its data's <c>event</c> when it names one): what was told to whom.</summary>
+    public IEnumerable<(string TenantId, string Type, string? Event)> Told =>
+        Appended.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>(), a.Envelope["data"]?["event"]?.GetValue<string>()));
     /// <summary>Runs on every append: a test reads there what had happened by then.</summary>
     public Action<string, System.Text.Json.Nodes.JsonObject>? OnAppend { get; set; }
     /// <summary>Whether the projection told the stream it is live; <see cref="OnLive"/> runs then, for a test to read what had happened by then.</summary>

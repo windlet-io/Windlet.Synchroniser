@@ -18,9 +18,10 @@ namespace Windlet.Synchroniser.Platform;
 /// <see cref="PlatformDoc"/>, one index every account shares, every event of every Windlet stream folded into the document it
 /// names (an Account, a Registration, a support message, an administrator), told apart by <c>DocType</c>. Facts a handler
 /// needs must be ON THE EVENT; the only lookups are into this same read model (the document to fold onto). It sends no
-/// command. THE RULE: a fold that changed a document tells the owning account's SignalR group what changed (ids, a status, the
-/// event's name; never data, never a secret), once the document has landed; the base tells nothing while catching up. A change
-/// to the account itself is told on its change stream too, as AccountChanged (spec#246), and the market's facts as data.
+/// command. THE RULE: a fold that changed a document ends by telling the change stream (<see cref="IChangeStream"/>,
+/// spec#246), in one append, what a page or an agent must re-read: a change to the account itself as AccountChanged (the event's
+/// name and when, never its data), the market's facts as data, once what they will read is searchable. Every fact is offered,
+/// replay included; the stream tells what is after its own checkpoint.
 /// </summary>
 public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
 {
@@ -28,15 +29,13 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     public const string PlatformTenantId = "platform-001";
 
     private readonly IPlatformDataReader _dataReader;
-    private readonly IPublishService _publisherService;
     private readonly IChangeStream _changes;
     private readonly string _fleetTenantId;
 
-    public SynchroniserService(IPlatformDataReader dataReader, IPublishService publisherService, SyncroniserParams<PlatformDoc> p, ILogger logger, IChangeStream? changes = null, string fleetTenantId = "fleet-001") : base(p, logger)
+    public SynchroniserService(IPlatformDataReader dataReader, SyncroniserParams<PlatformDoc> p, ILogger logger, IChangeStream? changes = null, string fleetTenantId = "fleet-001") : base(p, logger)
     {
         _fleetTenantId = Account(fleetTenantId);
         _dataReader = dataReader;
-        _publisherService = publisherService;
         _changes = changes ?? NoChangeStream.Instance;
         LiveProcessingHandler += (_, _) => OpenTheStreamOnceSearchable();
     }
@@ -312,13 +311,12 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     private static string ObjectId(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
 
     /// <summary>
-    /// The account's storage changed: its hub group told, and its stream as <c>StorageChanged</c> (spec#246), the event's name and
-    /// when, never the object's key; the agent re-reads get-storage.
+    /// The account's storage changed: told on its stream as <c>StorageChanged</c> (spec#246), the event's name and when, never the
+    /// object's key, once the partition is searchable; the page and the agent re-read get-storage.
     /// </summary>
     private void TellStorage(string account, string eventName, DateTime applies)
     {
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-        _publisherService.PublishToTenant(account, new StorageChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);
         _changes.Append(Recorded, [StorageChangedOn(account, eventName, applies)]);
     }
 
@@ -343,17 +341,10 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
 
     /// <summary>
     /// The account's pages re-read get-account, a GET by id, real-time once the write landed: told on the account's stream as
-    /// <c>AccountChanged</c> (spec#246), with whatever else the event tells in the same append, and to its hub group.
+    /// <c>AccountChanged</c> (spec#246), with whatever else the event tells in the same append.
     /// </summary>
     private void TellAccount(string account, string eventName, DateTime applies, params AccountEvent[] alsoTold) =>
-        _changes.Append(Recorded, [AccountTold(account, eventName, applies), .. alsoTold]);
-
-    /// <summary>The account's hub group told now; its stream's message returned, for the caller's one append.</summary>
-    private AccountEvent AccountTold(string account, string eventName, DateTime applies)
-    {
-        _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);
-        return AccountChangedOn(account, eventName, applies);
-    }
+        _changes.Append(Recorded, [AccountChangedOn(account, eventName, applies), .. alsoTold]);
 
     /// <summary>
     /// <c>AccountChanged</c> on the account's stream: the event's name without its version, and when, never its data; the page and
@@ -414,15 +405,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             Indexer.Index(doc, account);
         }
         FoldThread(ctx, account, author, doc, written);
-        if (written)
-        {
-            // The thread is read by a search, which lags a write by a refresh: make it searchable before the page is told to re-read.
-            if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-            _publisherService.PublishToTenant(account, new SupportMessageChanged
-            {
-                TenantId = account, MessageId = messageId, Author = author, Event = eventName, Applies = ctx.Applies
-            }, LiveProcessingStarted);
-        }
+        // The thread is read by a search, which lags a write by a refresh: make it searchable before the stream tells it.
+        if (written && LiveProcessingStarted) Indexer.WaitForIndex(account);
         var type = docType == DocTypes.Feedback ? "FeedbackSubmitted" : "SupportReplyPosted";
         JsonObject Told() => new() { ["message_id"] = messageId, ["author"] = author };
         var admin = Told();
@@ -488,10 +472,6 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         doc.SupportEmail = outcome;
         Indexer.Index(doc, account);
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-        _publisherService.PublishToTenant(account, new SupportMessageChanged
-        {
-            TenantId = account, MessageId = replyId, Author = "support", Event = eventName, Applies = ctx.Applies
-        }, LiveProcessingStarted);
         _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope(type, new JsonObject { ["account"] = account, ["message_id"] = replyId, ["email"] = outcome }, replyId, ctx.Applies, node: null, nodeOnly: false))]);
     }
 
@@ -534,10 +514,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Index(doc, PlatformTenantId);
         // The account that decided hears it, without the registration's id (its device code); an administrator's has no account.
         if (docType == DocTypes.Registration && doc.TenantId is { Length: > 0 } account)
-        {
-            _publisherService.PublishToTenant(account, new RegistrationChanged { TenantId = account, Status = doc.Status ?? string.Empty, Event = typeof(TEvent).Name, Applies = doc.Applies }, LiveProcessingStarted);
             _changes.Append(Recorded, [RegistrationChangedOn(account, doc, typeof(TEvent).Name)]);
-        }
     }
 
     /// <summary>The administrator's document is born with their first key and kept after: one key, the newest hash.</summary>
@@ -671,7 +648,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         // A price only an administrator sets for this account (spec#201), or the account's own value of a platform setting an
         // administrator gave it (spec#148 slice 2): told to the administrators, the price never to the account, not even as
-        // AccountChanged, on its stream or its hub group. Told by the setting's name, as the edge takes each name from one command alone, whoever sent it.
+        // AccountChanged on its stream. Told by the setting's name, as the edge takes each name from one command alone, whoever sent it.
         var price = e.Name.StartsWith("price.", StringComparison.Ordinal);
         var told = price ? "AccountPriceSet" : AccountOwnSettings.Contains(e.Name) ? "AccountSettingSet" : null;
         AccountEvent[] admin = told is null ? [] : [new AccountEvent(AdminFeed, Envelope(told, new JsonObject { ["account"] = account, ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))];
