@@ -85,6 +85,16 @@ public sealed class ChangeQueue(Func<IPositionRepository> checkpoints, int held 
         }
     }
 
+    /// <summary>Whether an event at <paramref name="at"/> is after the checkpoint and what was offered since, so it would be told.</summary>
+    public bool Tells(Position? at)
+    {
+        lock (_lock)
+        {
+            Read();
+            return at is not { } position || _told is not { } told || position > told;
+        }
+    }
+
     /// <summary>The broker holds every message of <paramref name="item"/>: the checkpoint moves to it, unless an event was dropped. True when the queue has drained after a drop.</summary>
     public bool Confirmed(Item item)
     {

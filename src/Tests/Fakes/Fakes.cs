@@ -100,6 +100,9 @@ public class FakeChangeStream : IChangeStream
         OnLive?.Invoke();
         IsLive = true;
     }
+    /// <summary>What the stream has told up to (null: nothing yet, so every event is told); <see cref="Tells"/> answers by it.</summary>
+    public KurrentDB.Client.Position? Checkpoint { get; set; }
+    public bool Tells(KurrentDB.Client.Position? at) => at is not { } position || Checkpoint is not { } told || position > told;
     public void Append(KurrentDB.Client.Position? at, IReadOnlyList<AccountEvent> messages)
     {
         Positions.Add(at);

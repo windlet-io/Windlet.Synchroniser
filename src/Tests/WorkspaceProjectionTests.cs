@@ -295,6 +295,68 @@ public class WorkspaceProjectionTests
         Assert.That(_store.EmailSearches, Is.Zero);
     }
 
+    private (FakeChangeStream Stream, SynchroniserService Sut) WithStream()
+    {
+        var stream = new FakeChangeStream();
+        return (stream, new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, stream));
+    }
+
+    private static Task At(SynchroniserService sut, object evt, DateTime at, ulong position, string tenant = Workspace)
+    {
+        var (data, metadata) = Events.Of(evt, tenant, tenant, at);
+        return sut.FoldAsync(evt.GetType().Name, at, data.GetRawText(), metadata.GetRawText(), default, new KurrentDB.Client.Position(position, position));
+    }
+
+    private static List<(string Account, string Type, string? Workspace, string? Event)> Streamed(FakeChangeStream stream) =>
+        stream.Appended.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>(), a.Envelope["data"]!["workspace"]?.GetValue<string>(), a.Envelope["data"]!["event"]?.GetValue<string>())).ToList();
+
+    [Test]
+    public async Task Every_change_to_a_workspace_is_told_on_the_streams_of_whom_it_concerns_as_WorkspaceChanged_in_one_append()
+    {
+        var (stream, sut) = WithStream();
+        sut.StartLiveProcessing();
+        _store.Index(new PlatformDoc { Id = Maria, DocType = DocTypes.Account, TenantId = Maria, Email = "maria@example.com" }, Maria);
+
+        await At(sut, new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, T0, 10);
+        await At(sut, new WorkspaceOnboardedV1 { Name = "Acme Robotics", OwnerId = Owner, CreatedAt = T0 }, T0, 11);
+        await At(sut, new MemberInvitedV1 { InvitationId = Invitation, Email = "maria@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, InvitedByEmail = "owner@example.com", Role = "member", InvitedAt = T0.AddMinutes(5), ExpiresAt = T0.AddDays(14) }, T0.AddMinutes(5), 12);
+        await At(sut, new MemberJoinedV1 { InvitationId = Invitation, MemberId = Maria, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddHours(1) }, T0.AddHours(1), 13);
+        await At(sut, new WorkspaceHandedOverV1 { FromOwnerId = Owner, ToOwnerId = Maria, HandedOverAt = T0.AddHours(2) }, T0.AddHours(2), 14);
+        await At(sut, new MemberLeftV1 { MemberId = Owner, LeftAt = T0.AddHours(3) }, T0.AddHours(3), 15);
+
+        Assert.That(Streamed(stream), Is.EqualTo(new (string, string, string?, string?)[]
+        {
+            (Workspace, "AccountChanged", null, "WorkspaceOnboarded"), (Workspace, "WorkspaceChanged", Workspace, "WorkspaceOnboarded"), (Owner, "WorkspaceChanged", Workspace, "WorkspaceOnboarded"),
+            (Workspace, "WorkspaceChanged", Workspace, "MemberInvited"), (Maria, "WorkspaceChanged", Workspace, "MemberInvited"),
+            (Workspace, "WorkspaceChanged", Workspace, "MemberJoined"), (Maria, "WorkspaceChanged", Workspace, "MemberJoined"),
+            (Workspace, "AccountChanged", null, "WorkspaceHandedOver"), (Workspace, "WorkspaceChanged", Workspace, "WorkspaceHandedOver"), (Owner, "WorkspaceChanged", Workspace, "WorkspaceHandedOver"), (Maria, "WorkspaceChanged", Workspace, "WorkspaceHandedOver"),
+            (Workspace, "WorkspaceChanged", Workspace, "MemberLeft"), (Owner, "WorkspaceChanged", Workspace, "MemberLeft"),
+        }), "the workspace, each person it concerns, and the account an invitation is for: each once, the account's own change first (spec#246)");
+        Assert.That(stream.Positions, Has.Count.EqualTo(5), "one append per event the workspace was told of; its creation tells nothing until it opens");
+        var told = stream.Appended.Where(a => a.Envelope["type"]!.GetValue<string>() == "WorkspaceChanged").ToList();
+        Assert.That(told.All(a => a.Envelope["correlationid"]!.GetValue<string>() == Workspace && a.Envelope["data"]!.AsObject().Count == 2 && a.Envelope["windletnode"] is null), Is.True);
+        Assert.That(string.Join("", told.Select(a => a.Envelope.ToJsonString())), Does.Not.Contain("@example.com").And.Not.Contain("Acme"), "never an email or a name");
+    }
+
+    [Test]
+    public async Task A_replay_tells_the_invited_account_of_what_the_stream_has_not_told_and_looks_up_nobody_for_what_it_has()
+    {
+        var (stream, sut) = WithStream();
+        stream.Checkpoint = new KurrentDB.Client.Position(12, 12);
+        _store.Index(new PlatformDoc { Id = Maria, DocType = DocTypes.Account, TenantId = Maria, Email = "maria@example.com" }, Maria);
+
+        await At(sut, new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, T0, 10);
+        await At(sut, new WorkspaceOnboardedV1 { Name = "Acme Robotics", OwnerId = Owner, CreatedAt = T0 }, T0, 11);
+        await At(sut, new MemberInvitedV1 { InvitationId = Invitation, Email = "maria@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, InvitedByEmail = "owner@example.com", Role = "member", InvitedAt = T0.AddMinutes(5), ExpiresAt = T0.AddDays(14) }, T0.AddMinutes(5), 12);
+        Assert.That(_store.EmailSearches, Is.Zero, "told already: nobody to look up");
+
+        await At(sut, new InvitationCancelledV1 { InvitationId = Invitation, CancelledBy = Owner, CancelledAt = T0.AddMinutes(6) }, T0.AddMinutes(6), 13);
+        Assert.That(_store.EmailSearches, Is.EqualTo(1));
+        Assert.That(Streamed(stream).Where(s => s.Event == "InvitationCancelled").Select(s => s.Account), Is.EqualTo(new[] { Workspace, Maria }),
+            "a fact recorded while the projector was down reaches the invited account's stream, as it would have live");
+        Assert.That(_hub.Told.Where(t => t.Message is WorkspaceChanged).Select(t => t.Live), Is.All.False, "the hub hears nothing of a catch-up");
+    }
+
     [Test]
     public void A_fact_about_an_invitation_never_made_is_a_gap_logged_and_no_document()
     {

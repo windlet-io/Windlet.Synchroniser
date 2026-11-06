@@ -8,7 +8,7 @@ KurrentDB and nothing else; this service subscribes to `$all` filtered on the st
 ONE flat Elasticsearch document class in ONE index every account shares, and Windlet.Api's data reader answers the UI's and
 the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command.
 Right after a projection lands it tells the account's open pages what changed over a SignalR hub (`/synchub`, one group per
-account), so a page re-reads, and it tells the market's facts and a change to the account itself (`AccountChanged`) or to one of its nodes (`NodeChanged`), as the account's events, on a RabbitMQ stream
+account), so a page re-reads, and it tells the market's facts and a change to the account itself (`AccountChanged`) or to one of its nodes (`NodeChanged`) or a workspace's people (`WorkspaceChanged`), as the account's events, on a RabbitMQ stream
 (`windlet-changes`, behavioralstate/spec#124) that Windlet.Api serves as the account's event stream.
 
 It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its presence
@@ -50,7 +50,7 @@ a host, else a Bearer header or `access_token` on the query (SignalR's `accessTo
 | Message | Told to | When |
 |---|---|---|
 | `AccountChanged` | the account | onboarded, billing identity set, key issued, key revoked, a setting (never a `price.` one) or a model provider key set or cleared, its cash moved, handed over, closed; told on the change stream too (spec#246), but for its cash, whose own facts go there instead |
-| `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable | a workspace opened, an invitation made, answered or withdrawn, its email sent or refused, a member joined, removed or gone, a hand-over, a close |
+| `WorkspaceChanged` (`workspaceId`) | the workspace's group, the person it concerns, and the accounts holding an invited email (never the email), once the index is searchable; told on the change stream too (spec#246) | a workspace opened, an invitation made, answered or withdrawn, its email sent or refused, a member joined, removed or gone, a hand-over, a close |
 | `RegistrationChanged` (`status`) | the account that decided | an agent's registration approved, denied, claimed |
 | `SupportMessageChanged` (`messageId`, `author` user or support) | the account | a message on its support thread, or what came of an answer's email |
 | `AccountChanged` (`event` TenantForgottenV1) | the account | the account forgotten: every document of its partition deleted |
@@ -122,7 +122,12 @@ billing identity set, a key issued or revoked, a model provider key set or clear
 handed over, closed, forgotten) is told to the account as `AccountChanged` (`event`, the event's name without its version, such
 as `ApiKeyGenerated`, correlated by the account; never the event's data), in the same append as anything else the event tells,
 so its open pages and its agents re-read what it moved (spec#246); it is not told to the admin feed, a `price.` setting is not
-told to the account at all, and a workspace's people (`WorkspaceChanged` on the hub) are not told on the stream yet. A change
+told to the account at all. A change to a workspace's people (opened, an invitation made, answered or withdrawn, its email sent
+or refused, a member joined, removed or gone, a hand-over, a close) is told as `WorkspaceChanged` (`workspace`, its id, and
+`event`, the event's name without its version, correlated by the workspace; never an email, a role or a name) to the workspace's
+stream, to each person it concerns and to the accounts holding an invited email, the workspace's own `AccountChanged` first in
+the same append; who holds the email is looked up only when someone will hear it (live, or a replayed fact past the stream's
+checkpoint, `IChangeStream.Tells`). A change
 to one of the account's nodes but its state (registered, a key replaced or revoked, onboarding started, onboarded, opened,
 closed, retired) is told to the node's account as `NodeChanged` (`node`, its name, and `event`, the event's name without its
 version, correlated by the node's id; never its key's hash or label, never addressed to the node), so its host pages re-read;

@@ -28,6 +28,16 @@ public class ChangeQueueTests
     }
 
     [Test]
+    public void It_says_an_event_would_be_told_only_past_the_checkpoint_and_what_was_offered_since()
+    {
+        var queue = new ChangeQueue(new FakePositions { Stored = At(200) });
+
+        Assert.That(new[] { queue.Tells(At(100)), queue.Tells(At(200)), queue.Tells(At(201)), queue.Tells(null) }, Is.EqualTo(new[] { false, false, true, true }));
+        queue.Offer(At(300), Told("a"));
+        Assert.That((queue.Tells(At(300)), queue.Tells(At(301))), Is.EqualTo((false, true)), "what it was offered is told already");
+    }
+
+    [Test]
     public void With_no_checkpoint_yet_the_stream_starts_at_the_store_s_end_and_saves_it_so_the_history_is_not_told_again()
     {
         var positions = new FakePositions();

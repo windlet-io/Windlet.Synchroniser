@@ -21,6 +21,12 @@ public interface IChangeStream
     /// </summary>
     void Append(Position? at, IReadOnlyList<AccountEvent> messages);
 
+    /// <summary>
+    /// Whether an event recorded at <paramref name="at"/> would be told (it is after the checkpoint), so a fold looks up who to tell
+    /// only when someone will hear it. Reads the checkpoint as <see cref="Append"/> does, and fails as it does.
+    /// </summary>
+    bool Tells(Position? at);
+
     /// <summary>The projection is live and what its catch-up wrote is searchable: what the replay appended goes now, and from here on each fact as it is appended.</summary>
     void Live();
 }
@@ -33,5 +39,6 @@ public sealed class NoChangeStream : IChangeStream
 {
     public static readonly NoChangeStream Instance = new();
     public void Append(Position? at, IReadOnlyList<AccountEvent> messages) { }
+    public bool Tells(Position? at) => false;
     public void Live() { }
 }

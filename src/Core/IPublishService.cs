@@ -33,6 +33,7 @@ public class AccountChanged : ChangeMessage
 /// <summary>
 /// A workspace's people moved: told to the workspace's group (its members page re-reads), to the person it concerns (their list of
 /// workspaces re-reads) and to the accounts an invitation is for. Never the invited email: the page re-reads under the API's rules.
+/// Told on their change streams too (spec#246).
 /// </summary>
 public class WorkspaceChanged : ChangeMessage
 {

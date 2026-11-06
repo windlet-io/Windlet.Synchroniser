@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Windlet.Synchroniser.Contracts.Events.Accounting;
 using Windlet.Synchroniser.Core;
@@ -15,7 +16,8 @@ namespace Windlet.Synchroniser.Platform;
 /// WHAT IS TOLD IS READABLE: before a WorkspaceChanged goes out, the index is made searchable (the projector's writes do not wait
 /// for Elasticsearch's refresh), so a page or an agent that re-reads on the message reads the change, once, with no polling. These
 /// facts are rare, so the refresh costs nothing the projection would notice. The person an invitation is for hears it on their own
-/// group, found by the invited email among the accounts; the email itself never travels.
+/// group, found by the invited email among the accounts; the email itself never travels. Each is told on the change stream too, as
+/// WorkspaceChanged on the workspace's, its people's and the invited accounts' streams (spec#246), in the event's one append.
 /// </summary>
 public partial class SynchroniserService
 {
@@ -48,8 +50,7 @@ public partial class SynchroniserService
             Kind = WorkspaceKind, Name = e.Name, OwnerId = Account(e.OwnerId), CreatedAt = at, KeyLabel = string.Empty
         };
         Indexer.Index(doc, workspace);
-        TellAccount(workspace, nameof(WorkspaceOnboardedV1), at);
-        TellWorkspace(workspace, nameof(WorkspaceOnboardedV1), at, [doc.OwnerId]);
+        TellWorkspace(workspace, nameof(WorkspaceOnboardedV1), at, [doc.OwnerId], alsoTold: AccountTold(workspace, nameof(WorkspaceOnboardedV1), at));
     }
 
     private void HandleWorkspaceCreatedV1(JsonElement data, JsonElement metadata)
@@ -151,13 +152,14 @@ public partial class SynchroniserService
         var to = Account(e.ToOwnerId);
         SetRole(workspace, from, MemberRole, at);
         SetRole(workspace, to, OwnerRole, at);
+        AccountEvent[] owner = [];
         if (Load(workspace, workspace, DocTypes.Account, nameof(WorkspaceHandedOverV1), out var account))
         {
             account.OwnerId = to; account.Applies = at;
             Indexer.Index(account, workspace);
-            TellAccount(workspace, nameof(WorkspaceHandedOverV1), at);
+            owner = [AccountTold(workspace, nameof(WorkspaceHandedOverV1), at)];
         }
-        TellWorkspace(workspace, nameof(WorkspaceHandedOverV1), at, [from, to]);
+        TellWorkspace(workspace, nameof(WorkspaceHandedOverV1), at, [from, to], alsoTold: owner);
     }
 
     private void HandleInvitationEmailedV1(JsonElement data, JsonElement metadata)
@@ -237,20 +239,30 @@ public partial class SynchroniserService
 
     /// <summary>
     /// The workspace's group re-reads its people; the person it concerns re-reads their list of workspaces; the accounts an invitation
-    /// is for re-read theirs. Only once live (a catch-up tells nobody), and only after what they will read is searchable: the one
-    /// index, refreshed once.
+    /// is for re-read theirs. On the hub only once live (a catch-up tells nobody there), and only after what they will read is
+    /// searchable: the one index, refreshed once. On the change stream, as <c>WorkspaceChanged</c> to each of them in one append with
+    /// <paramref name="alsoTold"/>, replay included, from its checkpoint on. Who an invitation is for is looked up by its email only
+    /// when someone will hear it: live, or an event the stream has not told yet.
     /// </summary>
-    private void TellWorkspace(string workspace, string eventName, DateTime at, IEnumerable<string?>? people = null, IEnumerable<string?>? invited = null)
+    private void TellWorkspace(string workspace, string eventName, DateTime at, IEnumerable<string?>? people = null, IEnumerable<string?>? invited = null, params AccountEvent[] alsoTold)
     {
         var groups = new List<string> { workspace };
         groups.AddRange((people ?? []).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!));
-        if (LiveProcessingStarted)
-        {
-            foreach (var email in (invited ?? []).Where(e => !string.IsNullOrWhiteSpace(e)).Distinct(StringComparer.OrdinalIgnoreCase))
-                groups.AddRange(_dataReader.FindAccountsByEmail(email!));
-            Indexer.WaitForIndex(workspace);
-        }
-        foreach (var group in groups.Distinct())
+        var emails = (invited ?? []).Where(e => !string.IsNullOrWhiteSpace(e)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (emails.Count > 0 && (LiveProcessingStarted || _changes.Tells(Recorded)))
+            foreach (var email in emails) groups.AddRange(_dataReader.FindAccountsByEmail(email!));
+        if (LiveProcessingStarted) Indexer.WaitForIndex(workspace);
+        var told = groups.Distinct().ToList();
+        foreach (var group in told)
             _publisherService.PublishToTenant(group, new WorkspaceChanged { TenantId = group, WorkspaceId = workspace, Event = eventName, Applies = at }, LiveProcessingStarted);
+        _changes.Append(Recorded, [.. alsoTold, .. told.Select(group => WorkspaceChangedOn(group, workspace, eventName, at))]);
     }
+
+    /// <summary>
+    /// <c>WorkspaceChanged</c> on one account's stream (spec#246): the workspace's id and the event's name without its version,
+    /// correlated by the workspace; never an email, a role or a name. The reader re-reads list-workspace-members, list-workspaces or
+    /// list-invitations.
+    /// </summary>
+    public static AccountEvent WorkspaceChangedOn(string account, string workspace, string eventName, DateTime at) =>
+        new(account, Envelope("WorkspaceChanged", new JsonObject { ["workspace"] = workspace, ["event"] = Unversioned(eventName) }, workspace, at, node: null, nodeOnly: false));
 }

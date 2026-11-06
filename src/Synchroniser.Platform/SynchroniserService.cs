@@ -329,10 +329,14 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     /// The account's pages re-read get-account, a GET by id, real-time once the write landed: told on the account's stream as
     /// <c>AccountChanged</c> (spec#246), with whatever else the event tells in the same append, and to its hub group.
     /// </summary>
-    private void TellAccount(string account, string eventName, DateTime applies, params AccountEvent[] alsoTold)
+    private void TellAccount(string account, string eventName, DateTime applies, params AccountEvent[] alsoTold) =>
+        _changes.Append(Recorded, [AccountTold(account, eventName, applies), .. alsoTold]);
+
+    /// <summary>The account's hub group told now; its stream's message returned, for the caller's one append.</summary>
+    private AccountEvent AccountTold(string account, string eventName, DateTime applies)
     {
         _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = eventName, Applies = applies }, LiveProcessingStarted);
-        _changes.Append(Recorded, [AccountChangedOn(account, eventName, applies), .. alsoTold]);
+        return AccountChangedOn(account, eventName, applies);
     }
 
     /// <summary>

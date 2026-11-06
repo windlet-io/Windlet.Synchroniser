@@ -107,6 +107,8 @@ public sealed class RabbitChangeStream : BackgroundService, IChangeStream
 
     private bool _dropping;
 
+    public bool Tells(Position? at) => _queue?.Tells(at) ?? false;
+
     public void Live() => _queue?.Open();
 
     protected override async Task ExecuteAsync(CancellationToken stop)
