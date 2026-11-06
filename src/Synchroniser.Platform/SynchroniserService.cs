@@ -19,7 +19,8 @@ namespace Windlet.Synchroniser.Platform;
 /// names (an Account, a Registration, a support message, an administrator), told apart by <c>DocType</c>. Facts a handler
 /// needs must be ON THE EVENT; the only lookups are into this same read model (the document to fold onto). It sends no
 /// command. THE RULE: a fold that changed a document tells the owning account's SignalR group what changed (ids, a status, the
-/// event's name; never data, never a secret), once the document has landed; the base tells nothing while catching up.
+/// event's name; never data, never a secret), once the document has landed; the base tells nothing while catching up. A change
+/// to the account itself is told on its change stream too, as AccountChanged (spec#246), and the market's facts as data.
 /// </summary>
 public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
 {
@@ -646,18 +647,13 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         }, account);
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         // A price only an administrator sets for this account (spec#201), or the account's own value of a platform setting an
-        // administrator gave it (spec#148 slice 2): told to the administrators, the price never on the account's own stream, not
-        // even as AccountChanged. Told by the setting's name, as the edge takes each name from one command alone, whoever sent it.
+        // administrator gave it (spec#148 slice 2): told to the administrators, the price never to the account, not even as
+        // AccountChanged, on its stream or its hub group. Told by the setting's name, as the edge takes each name from one command alone, whoever sent it.
         var price = e.Name.StartsWith("price.", StringComparison.Ordinal);
         var told = price ? "AccountPriceSet" : AccountOwnSettings.Contains(e.Name) ? "AccountSettingSet" : null;
         AccountEvent[] admin = told is null ? [] : [new AccountEvent(AdminFeed, Envelope(told, new JsonObject { ["account"] = account, ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))];
-        if (price)
-        {
-            _publisherService.PublishToTenant(account, new AccountChanged { TenantId = account, Event = nameof(TenantSettingSetV1), Applies = at }, LiveProcessingStarted);
-            _changes.Append(Recorded, admin);
-        }
-        else
-            TellAccount(account, nameof(TenantSettingSetV1), at, admin);
+        if (price) _changes.Append(Recorded, admin);
+        else TellAccount(account, nameof(TenantSettingSetV1), at, admin);
     }
 
     /// <summary>The platform settings one account can hold its own value of, which only set-account-setting gives (Windlet.Api's PlatformSettings.AccountOwn).</summary>

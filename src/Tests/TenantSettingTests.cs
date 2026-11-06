@@ -53,6 +53,7 @@ public class TenantSettingTests
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
 
         var told = changes.Appended.Single();
+        Assert.That(_hub.Told.Select(t => t.Message).OfType<AccountChanged>(), Is.Empty, "a price is told to the account nowhere, its hub group included");
         Assert.Multiple(() =>
         {
             Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AccountPriceSet"));
