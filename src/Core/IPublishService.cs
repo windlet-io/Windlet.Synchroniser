@@ -60,7 +60,8 @@ public class OrderChanged : ChangeMessage
 }
 
 /// <summary>
-/// One of the account's nodes changed (registered, its key replaced or revoked, up or lost). The page re-reads get-nodes. By name:
+/// One of the account's nodes changed (registered, its key replaced or revoked, onboarding started, onboarded, opened, closed,
+/// retired, up or lost). The page re-reads get-nodes. By name:
 /// the node's id is the platform's. Told on its change stream too (spec#246), as <c>NodeChanged</c> but for its state, which is
 /// <c>NodeStateChanged</c> there.
 /// </summary>
