@@ -534,6 +534,34 @@ public abstract class DocumentRepo<T> : IMultiTenantIndexer<T>, IMultiTenantData
         }
     }
 
+    /// <summary>
+    /// A search of every partition of the shared index that sees every write buffer: the buffered documents of any partition that
+    /// satisfy <paramref name="matches"/>, plus the index's hits for <paramref name="query"/> that no buffer holds (the buffer is the
+    /// newer truth for every id in it). For a read that cannot name a partition before it finds one. Fails the event as
+    /// <see cref="Find"/> does when Elasticsearch does not answer.
+    /// </summary>
+    protected IReadOnlyList<T> FindEverywhere(Action<QueryDescriptor<T>> query, Func<T, bool> matches, int size)
+    {
+        if (!Shared) throw new InvalidOperationException("A search of every partition needs the shared index");
+        var found = new List<T>();
+        var held = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (key, buffer) in _buffers)
+            lock (buffer.Lock)
+                foreach (var (id, buffered) in buffer.Docs)
+                {
+                    held.Add(StoredId(id, key));
+                    if (buffered is not null && matches(buffered)) found.Add(Clone(buffered)!);
+                }
+        if (CacheOnlyCatchup) return found;
+        MyElasticClient.Indices.Refresh(IndexName);
+        var response = MyElasticClient.Search<T>(s => s.Indices(IndexName).Size(size).Query(query));
+        if (IndexMissing(response)) return found;
+        if (!response.IsSuccess() || response.Documents is null)
+            throw Failure($"Search on {IndexName} failed", response);
+        found.AddRange(response.Documents.Where(d => d is not IPartitionedDocument p || !held.Contains(StoredId(d.Id, p.Partition))));
+        return found;
+    }
+
     public bool TryGetMany(IEnumerable<string> ids, out IEnumerable<T> docs)
     {
         return TryGetMany(ids, null, out docs);

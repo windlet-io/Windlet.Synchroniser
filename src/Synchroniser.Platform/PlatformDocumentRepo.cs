@@ -71,29 +71,22 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
             MaxPeopleRead);
 
     /// <summary>
-    /// Across every partition of the one index, past the write buffer, because no partition can be named before the email finds it.
-    /// It decides no document, only who to nudge: an answer it cannot give leaves a page to read on its next open, never a failed event.
+    /// Across every partition of the one index and every write buffer, because no partition can be named before the email finds it,
+    /// and a catch-up holds the accounts in the buffer until the hand-over (<see cref="HeldUntilLive"/>). It decides no document, only
+    /// who to tell; what it tells goes on the change stream for good, so a search Elasticsearch did not answer fails the event, which
+    /// is tried again, rather than telling nobody.
     /// </summary>
     public IReadOnlyList<string> FindAccountsByEmail(string email)
     {
         if (string.IsNullOrWhiteSpace(email)) return [];
-        try
-        {
-            var response = MyElasticClient.Search<PlatformDoc>(s => s
-                .Indices(IndexName)
-                .Size(10)
-                .Query(q => q.Bool(b => b.Must(
+        var wanted = email.Trim();
+        return FindEverywhere(
+                q => q.Bool(b => b.Must(
                     m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Account)),
-                    m => m.Term(t => t.Field("email.keyword").Value(email.Trim().ToLowerInvariant()).CaseInsensitive(true))))));
-            if (response.IsValidResponse)
-                return response.Documents.Where(d => d.ClosedAt is null && !string.IsNullOrEmpty(d.TenantId)).Select(d => d.TenantId!).Distinct().ToList();
-            logger.LogError("Reading who an invitation is for failed: {Reason}", response.ElasticsearchServerError?.Error?.Reason ?? "no answer");
-        }
-        catch (Exception e)
-        {
-            logger.LogError("Reading who an invitation is for failed: {Reason}", e.GetBaseException().Message);
-        }
-        return [];
+                    m => m.Term(t => t.Field("email.keyword").Value(wanted.ToLowerInvariant()).CaseInsensitive(true)))),
+                d => d.DocType == DocTypes.Account && string.Equals(d.Email?.Trim(), wanted, StringComparison.OrdinalIgnoreCase),
+                10)
+            .Where(d => d.ClosedAt is null && !string.IsNullOrEmpty(d.TenantId)).Select(d => d.TenantId!).Distinct().ToList();
     }
 
     public static string Redacted(string storedId) =>

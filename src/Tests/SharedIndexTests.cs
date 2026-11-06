@@ -29,6 +29,8 @@ public class SharedIndexTests
     {
         public IReadOnlyList<Note> WithText(string partition, string text) =>
             Find(partition, q => q.Term(t => t.Field("text.keyword").Value(text)), n => n.Text == text, 100);
+        public IReadOnlyList<Note> Everywhere(string text) =>
+            FindEverywhere(q => q.Term(t => t.Field("text.keyword").Value(text)), n => n.Text == text, 100);
     }
 
     private sealed class Unpartitioned : IDocument { public string Id { get; set; } = ""; }
@@ -85,6 +87,19 @@ public class SharedIndexTests
         repo.Index(N("a2", "hello"), Alice);   // buffered only
 
         Assert.That(repo.WithText(Alice, "hello").Select(n => n.Id).OrderBy(i => i), Is.EqualTo(new[] { "a1", "a2" }), "Bob's hit in the same index is not Alice's");
+    }
+
+    [Test]
+    public void A_search_of_every_partition_sees_every_buffer_and_the_buffer_is_the_newer_truth()
+    {
+        using var repo = new NoteRepo(_es.Client, Buffered, _log);
+        repo.Index(N("a1", "hello"), Alice);
+        repo.Index(N("b1", "hello"), Bob);
+        repo.FlushAllTenants();
+        repo.Index(N("b2", "hello"), Bob);   // buffered only, as a catch-up holds an account
+        repo.Index(N("a1", "bye"), Alice);   // buffered: Elasticsearch's "hello" is no longer so
+
+        Assert.That(repo.Everywhere("hello").Select(n => $"{n.Partition}:{n.Id}").OrderBy(i => i), Is.EqualTo(new[] { "bob:b1", "bob:b2" }));
     }
 
     [Test]
