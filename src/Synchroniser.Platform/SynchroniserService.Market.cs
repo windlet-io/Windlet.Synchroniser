@@ -647,9 +647,9 @@ public partial class SynchroniserService
             Name = e.Name, State = NodeStates.Registered, KeyHash = e.KeyHash, KeyLabel = e.Name, KeyCreatedAt = at, RegisteredAt = at
         };
         Indexer.Index(doc, account);
-        TellNode(doc, nameof(Market.NodeRegisteredV1));
         var owner = account == _fleetTenantId ? new JsonObject { ["kind"] = "fleet" } : new JsonObject { ["kind"] = "hosted", ["account"] = account };
-        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("NodeRegistered", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["owner"] = owner }, doc.Id, at, node: null, nodeOnly: false))]);
+        TellNode(doc, nameof(Market.NodeRegisteredV1),
+            [NodeChangedOn(doc, nameof(Market.NodeRegisteredV1)), new AccountEvent(AdminFeed, Envelope("NodeRegistered", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["owner"] = owner }, doc.Id, at, node: null, nodeOnly: false))]);
     }
 
     private void HandleNodeKeyReplacedV1(JsonElement data, JsonElement metadata) =>
@@ -685,8 +685,7 @@ public partial class SynchroniserService
             }
             held.TokenHash = e.TokenHash; held.ExpiresAt = e.ExpiresAt; held.Applies = at;
             Indexer.Index(held, account);
-            TellNode(held, nameof(Market.NodeOnboardingStartedV1));
-            TellAdminStatus(held, NodeStatuses.Onboarding, at);
+            TellNode(held, nameof(Market.NodeOnboardingStartedV1), [NodeChangedOn(held, nameof(Market.NodeOnboardingStartedV1)), .. AdminStatus(held, NodeStatuses.Onboarding, at)]);
             return;
         }
         var doc = new PlatformDoc
@@ -695,77 +694,84 @@ public partial class SynchroniserService
             Name = e.Name, State = NodeStates.Registered, Status = NodeStatuses.Onboarding, TokenHash = e.TokenHash, ExpiresAt = e.ExpiresAt, RegisteredAt = at
         };
         Indexer.Index(doc, account);
-        TellNode(doc, nameof(Market.NodeOnboardingStartedV1));
-        TellAdminStatus(doc, NodeStatuses.Onboarding, at);
+        TellNode(doc, nameof(Market.NodeOnboardingStartedV1), [NodeChangedOn(doc, nameof(Market.NodeOnboardingStartedV1)), .. AdminStatus(doc, NodeStatuses.Onboarding, at)]);
     }
 
     private void HandleNodeOnboardedV1(JsonElement data, JsonElement metadata) =>
-        TellAdminStatus(FoldNode<Market.NodeOnboardedV1>(data, metadata, (doc, e, ctx) =>
+        FoldNode<Market.NodeOnboardedV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.OnboardedAt, ctx);
             doc.Status = NodeStatuses.Onboarded; doc.TokenHash = null; doc.ExpiresAt = null; doc.OnboardedAt = at;
             doc.KeyHash = e.KeyHash; doc.KeyLabel = doc.Name; doc.KeyCreatedAt = at; doc.KeyRevokedAt = null;
             return at;
-        }));
+        }, WithStatus);
 
     private void HandleNodeRetiredV1(JsonElement data, JsonElement metadata) =>
-        TellAdminStatus(FoldNode<Market.NodeRetiredV1>(data, metadata, (doc, e, ctx) =>
+        FoldNode<Market.NodeRetiredV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.RetiredAt, ctx);
             doc.Status = NodeStatuses.Retired; doc.RetiredAt = at; doc.TokenHash = null; doc.ExpiresAt = null;
             if (doc.KeyHash is not null) doc.KeyRevokedAt = at;
             doc.KeyHash = null;
             return at;
-        }));
+        }, WithStatus);
 
     /// <summary>
     /// A node's lifecycle status changed (onboarding, onboarded, open, closed, retired): told on the admin feed alone, as
     /// <c>NodeStatusChanged</c> with the node's id, name and status, since only the administrators act on it. Told for every
     /// fold of the fact, a replay over the last index included, so the feed never misses a status the checkpoint has not passed.
+    /// Told in the fold's one append, after the account's own <c>NodeChanged</c>.
     /// </summary>
-    private void TellAdminStatus(PlatformDoc? doc) => TellAdminStatus(doc, doc?.Status, doc?.Applies);
+    private static AccountEvent[] WithStatus(PlatformDoc doc, string eventName) => [NodeChangedOn(doc, eventName), .. AdminStatus(doc, doc.Status, doc.Applies)];
 
-    private void TellAdminStatus(PlatformDoc? doc, string? status, DateTime? at)
-    {
-        if (doc is null || status is null || at is null) return;
-        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("NodeStatusChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["status"] = status }, doc.Id, at.Value, node: null, nodeOnly: false))]);
-    }
+    private static AccountEvent[] AdminStatus(PlatformDoc doc, string? status, DateTime at) =>
+        status is null ? [] : [new AccountEvent(AdminFeed, Envelope("NodeStatusChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["status"] = status }, doc.Id, at, node: null, nodeOnly: false))];
 
     /// <summary>Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state.</summary>
     private void HandleNodeStateChangedV1(JsonElement data, JsonElement metadata)
     {
-        var doc = FoldNode<Market.NodeStateChangedV1>(data, metadata, (doc, e, ctx) =>
+        FoldNode<Market.NodeStateChangedV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.ChangedAt, ctx);
             doc.State = e.State;
             return at;
-        });
-        if (doc is not null)
-            _changes.Append(Recorded,
-            [
-                new AccountEvent(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false)),
-                new AccountEvent(AdminFeed, Envelope("NodeStateChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false))
-            ]);
+        }, (doc, _) =>
+        [
+            new AccountEvent(doc.TenantId!, Envelope("NodeStateChanged", new JsonObject { ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false)),
+            new AccountEvent(AdminFeed, Envelope("NodeStateChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["state"] = doc.State }, doc.Id, doc.Applies, node: null, nodeOnly: false))
+        ]);
     }
 
-    /// <summary>The node's document with the fact folded on, landed and told; null when there is none to fold onto.</summary>
-    private PlatformDoc? FoldNode<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, DateTime> apply)
+    /// <summary>
+    /// The node's document with the fact folded on, landed and told; null when there is none to fold onto. What the change stream
+    /// is told is <paramref name="told"/>, in one append: by default the account's <c>NodeChanged</c> alone.
+    /// </summary>
+    private PlatformDoc? FoldNode<TEvent>(JsonElement data, JsonElement metadata, Func<PlatformDoc, TEvent, EventContext, DateTime> apply, Func<PlatformDoc, string, AccountEvent[]>? told = null)
     {
         var ctx = EventContext.From(metadata);
         var account = AccountOf(ctx);
         if (!Load(ctx.CorrelationId, account, DocTypes.Node, typeof(TEvent).Name, out var doc)) return null;
         doc.Applies = apply(doc, data.ToEvent<TEvent>(), ctx);
         Indexer.Index(doc, account);
-        TellNode(doc, typeof(TEvent).Name);
+        var name = typeof(TEvent).Name;
+        TellNode(doc, name, told?.Invoke(doc, name) ?? [NodeChangedOn(doc, name)]);
         return doc;
     }
 
-    private void TellNode(PlatformDoc doc, string eventName)
+    private void TellNode(PlatformDoc doc, string eventName, AccountEvent[] told)
     {
         // A node's key and its state are read by a search too: searchable before the key is answered or the state told.
         if (LiveProcessingStarted) Indexer.WaitForIndex(doc.TenantId);
         _publisherService.PublishToTenant(doc.TenantId!, new NodeChanged { TenantId = doc.TenantId!, Node = doc.Name ?? string.Empty, State = doc.State ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
+        _changes.Append(Recorded, told);
     }
+
+    /// <summary>
+    /// <c>NodeChanged</c> on the node's account's stream (spec#246): its name, the event's name without its version, and when; never
+    /// its key's hash or label. Correlated by the node's id, as NodeStateChanged is; not addressed to the node itself.
+    /// </summary>
+    public static AccountEvent NodeChangedOn(PlatformDoc doc, string eventName) =>
+        new(doc.TenantId!, Envelope("NodeChanged", new JsonObject { ["node"] = doc.Name, ["event"] = Unversioned(eventName) }, doc.Id, doc.Applies, node: null, nodeOnly: false));
 
     private static string? Text(JsonObject? o, string name) => o?[name] is JsonValue v && v.TryGetValue<string>(out var s) && s.Trim().Length > 0 ? s.Trim() : null;
 }

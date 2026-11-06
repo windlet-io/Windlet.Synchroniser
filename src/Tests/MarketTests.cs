@@ -205,7 +205,8 @@ public class MarketTests
         _store.MadeSearchable.Clear();
         Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
 
-        Assert.That(searchableWhenTold.Select(t => t.Type), Is.EqualTo(new[] { "JobQueued", "JobPlaced", "JobPlaced", "JobStarted", "NodeStateChanged" }));
+        Assert.That(searchableWhenTold.Select(t => t.Type), Is.EqualTo(new[] { "JobQueued", "JobPlaced", "JobPlaced", "JobStarted", "NodeChanged", "NodeStateChanged" }));
+        Assert.That(searchableWhenTold[4].Searchable, Does.Contain(Host), "the node's key, searchable before the account re-reads it");
         Assert.That(searchableWhenTold.Take(4).All(t => t.Searchable.Contains(Orderer)), Is.True, "a node that hears JobPlaced finds its order placed");
         Assert.That(searchableWhenTold.Last().Searchable, Does.Contain(Host), "the node's state, searchable before it is told");
     }
@@ -412,6 +413,12 @@ public class MarketTests
         Assert.That((Node().KeyHash, Node().KeyCreatedAt), Is.EqualTo(((string?)new string('b', 64), (DateTime?)T0.AddMinutes(1))));
         Send(new NodeKeyRevokedV1 { RevokedAt = T0.AddMinutes(2) }, NodeId, Host, T0.AddMinutes(2));
         Assert.That((Node().KeyHash, Node().KeyRevokedAt, Node().KeyCreatedAt), Is.EqualTo(((string?)null, (DateTime?)T0.AddMinutes(2), (DateTime?)T0.AddMinutes(1))), "when the key was issued is kept for the admin's reading of the revoked key");
+        var told = Told("NodeChanged").ToList();
+        Assert.That(told.Select(t => (t.TenantId, t.Envelope["data"]!["node"]!.GetValue<string>(), t.Envelope["data"]!["event"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Host, "lab-a", "NodeRegistered"), (Host, "lab-a", "NodeKeyReplaced"), (Host, "lab-a", "NodeKeyRevoked") }),
+            "the node's account hears each change to its key, so its key page re-reads (spec#246)");
+        Assert.That(told.Select(t => t.Envelope.ToJsonString()), Has.None.Contain(new string('a', 64)).And.None.Contain(new string('b', 64)), "never the key's hash");
+        Assert.That(told.All(t => t.Envelope["correlationid"]!.GetValue<string>() == NodeId), Is.True);
     }
 
     [Test]
@@ -449,7 +456,12 @@ public class MarketTests
 
         Assert.That(_hub.Told.Select(t => t.Message).OfType<NodeChanged>().Select(m => m.Event),
             Is.EqualTo(new[] { "NodeOnboardingStartedV1", "NodeOnboardingStartedV1", "NodeOnboardedV1", "NodeOpenedV1", "NodeClosedV1", "NodeRetiredV1" }));
-        Assert.That(_stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed), Is.Empty, "the node's lifecycle is the administrator's, not a fact the node acts on");
+        var own = _stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed).ToList();
+        Assert.That(own.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>(), a.Envelope["data"]!["event"]!.GetValue<string>())),
+            Is.EqualTo(new[] { "NodeOnboardingStarted", "NodeOnboardingStarted", "NodeOnboarded", "NodeOpened", "NodeClosed", "NodeRetired" }.Select(e => (Host, "NodeChanged", e))),
+            "its account hears each change to its node by name (spec#246); the status itself is the administrators'");
+        Assert.That(own.All(a => a.Envelope["windletnode"] is null && a.Envelope["data"]!.AsObject().Count == 2), Is.True, "never addressed to the node, never more than its name and the change");
+        Assert.That(_stream.Positions, Has.Count.EqualTo(6), "one append per event, its NodeStatusChanged with it");
         Assert.That(ToldAdmin("NodeStatusChanged").Select(t => (t.Envelope["data"]!["node_id"]!.GetValue<string>(), t.Envelope["data"]!["node"]!.GetValue<string>(), t.Envelope["data"]!["status"]!.GetValue<string>())),
             Is.EqualTo(new[] { (NodeId, "lab-a", "onboarding"), (NodeId, "lab-a", "onboarding"), (NodeId, "lab-a", "onboarded"), (NodeId, "lab-a", "open"), (NodeId, "lab-a", "closed"), (NodeId, "lab-a", "retired") }),
             "each fact's status on the admin feed, a start whose document is already indexed (a token replaced, or a replay over the last index) included");
@@ -584,7 +596,7 @@ public class MarketTests
         Assert.That(stream.Appended.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>())),
             Is.EqualTo(new[]
             {
-                (Orderer, "JobQueued"), (SynchroniserService.AdminFeed, "JobQueued"), (SynchroniserService.AdminFeed, "NodeRegistered"),
+                (Orderer, "JobQueued"), (SynchroniserService.AdminFeed, "JobQueued"), (Host, "NodeChanged"), (SynchroniserService.AdminFeed, "NodeRegistered"),
                 (Orderer, "JobPlaced"), (Host, "JobPlaced"), (SynchroniserService.AdminFeed, "JobPlaced"),
                 (Host, "NodeStateChanged"), (SynchroniserService.AdminFeed, "NodeStateChanged")
             }), "the placement's copies go in the one append, the admin feed's last");

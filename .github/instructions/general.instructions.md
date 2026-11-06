@@ -19,7 +19,8 @@ repository's own that it holds every change to, and what its reviewer reads with
   must act on is addressed to it, and another account's node is opaque to the orderer (no node name, no device, the
   source `best-peer`). Each fact is told once more to the reserved tenant `admin-001` (the admin feed), with the ordering
   account and the node's id added and never the order's args; no account's id is ever `admin-001`. A change to the account
-  itself is told to it as `AccountChanged` (the event's name, unversioned, and when, never its data), never a `price.` setting.
+  itself is told to it as `AccountChanged` (the event's name, unversioned, and when, never its data), never a `price.` setting,
+  and a change to one of its nodes but its state as `NodeChanged` (the node's name and the event's name, never its key).
   All one event tells goes in one append: a second append at the same position is taken as told already.
 - ONE document class (`PlatformDoc`), flat, in ONE index every account shares; an entity is a `DocType` value and the
   fields it needs, never a second class or a second index without the reason written in the README. Every document lives

@@ -33,7 +33,7 @@ projects and how to run it is [`README.md`](README.md). In short:
   `Core/IPublishService.cs`; the type's name is the SignalR method the page listens for). Ids, a status, the event's name and
   when, nothing else (`PlatformTests` pins the message types' properties); where the page reads by a search, the partition is
   made searchable first (`Indexer.WaitForIndex`, live only). A refusal or a gap tells nothing. The market's facts, and a change to the account
-  itself as `AccountChanged`, are also told on the change stream (`IChangeStream`, `windlet-changes`): every fact is offered with its store
+  itself as `AccountChanged` or to one of its nodes as `NodeChanged`, are also told on the change stream (`IChangeStream`, `windlet-changes`): every fact is offered with its store
   position, replay included, and the stream tells what is after its own checkpoint (`ChangeQueue`), so a restart tells on
   from where telling stopped; all an event tells goes in one append. What a node must act on is
   addressed to it (`windletnode`, and `windletaudience: node` on another account's copy), and the orderer's copy of a

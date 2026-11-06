@@ -8,7 +8,7 @@ KurrentDB and nothing else; this service subscribes to `$all` filtered on the st
 ONE flat Elasticsearch document class in ONE index every account shares, and Windlet.Api's data reader answers the UI's and
 the agents' queries from those documents. The components never touch Elasticsearch, and this service never sends a command.
 Right after a projection lands it tells the account's open pages what changed over a SignalR hub (`/synchub`, one group per
-account), so a page re-reads, and it tells the market's facts and a change to the account itself (`AccountChanged`), as the account's events, on a RabbitMQ stream
+account), so a page re-reads, and it tells the market's facts and a change to the account itself (`AccountChanged`) or to one of its nodes (`NodeChanged`), as the account's events, on a RabbitMQ stream
 (`windlet-changes`, behavioralstate/spec#124) that Windlet.Api serves as the account's event stream.
 
 It is Sudio's synchroniser (itself DotQuant's `Synchroniser.Alerts` pattern) without Sudio's film domain, its presence
@@ -122,7 +122,11 @@ billing identity set, a key issued or revoked, a model provider key set or clear
 handed over, closed, forgotten) is told to the account as `AccountChanged` (`event`, the event's name without its version, such
 as `ApiKeyGenerated`, correlated by the account; never the event's data), in the same append as anything else the event tells,
 so its open pages and its agents re-read what it moved (spec#246); it is not told to the admin feed, a `price.` setting is not
-told to the account at all, and a workspace's people (`WorkspaceChanged` on the hub) are not told on the stream yet. Every one of the market's facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
+told to the account at all, and a workspace's people (`WorkspaceChanged` on the hub) are not told on the stream yet. A change
+to one of the account's nodes but its state (registered, a key replaced or revoked, onboarding started, onboarded, opened,
+closed, retired) is told to the node's account as `NodeChanged` (`node`, its name, and `event`, the event's name without its
+version, correlated by the node's id; never its key's hash or label, never addressed to the node), so its host pages re-read;
+its state is `NodeStateChanged`, above. Every one of the market's facts is told once more, as the last message of the same append, to the reserved tenant `admin-001` (the admin
 feed Windlet.Api's admin lane reads): source `io.windlet.platform`, the data as it was before another account's node was made
 opaque, with `account` (the ordering account) and `node_id` (once placed) added and `args` never present, and no `windletnode` or
 `windletaudience`. `NodeStateChanged` on it carries `node_id` too, for every node whatever its account, and `NodeRegistered`

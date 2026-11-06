@@ -59,7 +59,11 @@ public class OrderChanged : ChangeMessage
     public string Phase { get; set; } = string.Empty;
 }
 
-/// <summary>One of the account's nodes changed (registered, its key replaced or revoked, up or lost). The page re-reads get-nodes. By name: the node's id is the platform's.</summary>
+/// <summary>
+/// One of the account's nodes changed (registered, its key replaced or revoked, up or lost). The page re-reads get-nodes. By name:
+/// the node's id is the platform's. Told on its change stream too (spec#246), as <c>NodeChanged</c> but for its state, which is
+/// <c>NodeStateChanged</c> there.
+/// </summary>
 public class NodeChanged : ChangeMessage
 {
     public string Node { get; set; } = string.Empty;
