@@ -88,15 +88,32 @@ public class TenantSettingTests
     }
 
     [Test]
-    public void A_setting_that_is_no_price_tells_the_admin_feed_nothing()
+    public void An_accounts_own_registry_quota_is_told_whoever_sent_it()
+    {
+        var changes = new FakeChangeStream();
+        var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
+        sut.StartLiveProcessing();
+        var (data, meta) = Events.Of(new TenantSettingSetV1 { Name = "registry.quota_bytes", Value = "default", SetAt = T0 }, Tenant, Tenant, T0,
+            new Dictionary<string, string> { ["sender-id"] = "platform", ["sender-kind"] = "system" });
+        sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
+
+        Assert.That(changes.Appended.Select(c => c.Envelope["type"]!.GetValue<string>()), Is.EqualTo(new[] { "AccountSettingSet" }),
+            "the platform's credential with no administrator named sets it too");
+    }
+
+    [Test]
+    public void A_setting_that_is_no_price_nor_a_platform_setting_tells_the_admin_feed_nothing_whoever_sent_it()
     {
         var changes = new FakeChangeStream();
         var sut = new SynchroniserService(_store, _hub, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
         sut.StartLiveProcessing();
         var (data, meta) = Events.Of(new TenantSettingSetV1 { Name = Upgrades, Value = "automatic", SetAt = T0 }, Tenant, Tenant, T0);
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
+        var (byAdmin, adminMeta) = Events.Of(new TenantSettingSetV1 { Name = Upgrades, Value = "manual", SetAt = T0.AddMinutes(1) }, Tenant, Tenant, T0.AddMinutes(1),
+            new Dictionary<string, string> { ["sender-id"] = "admin-1", ["sender-kind"] = "admin" });
+        sut.ProcessEventAppeared(nameof(TenantSettingSetV1), byAdmin, adminMeta);
 
-        Assert.That(changes.Appended, Is.Empty);
+        Assert.That(changes.Appended, Is.Empty, "node.upgrades is the account's own, even sent on an administrator's behalf");
     }
 
     [Test]

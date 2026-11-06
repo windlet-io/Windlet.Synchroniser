@@ -624,11 +624,15 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         TellAccount(account, nameof(TenantSettingSetV1), at);
         // A price only an administrator sets for this account (spec#201), or the account's own value of a platform setting an
-        // administrator gave it (spec#148 slice 2): told to the administrators, never on the account's own stream.
-        var told = e.Name.StartsWith("price.", StringComparison.Ordinal) ? "AccountPriceSet" : ctx.SenderKind == "admin" ? "AccountSettingSet" : null;
+        // administrator gave it (spec#148 slice 2): told to the administrators, never on the account's own stream. Told by the
+        // setting's name, as the edge takes each name from one command alone, whoever sent it.
+        var told = e.Name.StartsWith("price.", StringComparison.Ordinal) ? "AccountPriceSet" : AccountOwnSettings.Contains(e.Name) ? "AccountSettingSet" : null;
         if (told is not null)
             _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope(told, new JsonObject { ["account"] = account, ["name"] = e.Name, ["value"] = e.Value, ["set_by"] = ctx.SenderId }, e.Name, at, node: null, nodeOnly: false))]);
     }
+
+    /// <summary>The platform settings one account can hold its own value of, which only set-account-setting gives (Windlet.Api's PlatformSettings.AccountOwn).</summary>
+    public static readonly IReadOnlySet<string> AccountOwnSettings = new HashSet<string>(StringComparer.Ordinal) { "registry.quota_bytes" };
 
     // ── helpers ──
 
