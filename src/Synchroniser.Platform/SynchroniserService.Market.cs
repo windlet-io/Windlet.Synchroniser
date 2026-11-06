@@ -435,7 +435,7 @@ public partial class SynchroniserService
             envelope["source"] = NodeSource;
             if (envelope["data"] is JsonObject told) Opaque(told);
         }
-        _changes.Append(Recorded, [new AccountEvent(account, envelope), new AccountEvent(AdminFeed, admin), .. operatorTold]);
+        _changes.Append(Recorded, [new AccountEvent(account, envelope), .. operatorTold, new AccountEvent(AdminFeed, admin)]);
     }
 
     /// <summary>A fact the market decided about an order, folded onto it; the fact it tells is addressed to the node it is placed on.</summary>
@@ -563,8 +563,8 @@ public partial class SynchroniserService
     /// <summary>
     /// The ordering account's pages hear the order moved; so do the pages of the node's operator, whose get-node lists it. Returned:
     /// what the change stream tells that operator, for the caller's one append, when the node is another account's (a node of the
-    /// orderer's own account is told the order's facts themselves), but for its metering: the operator is never told what the
-    /// renter was billed.
+    /// orderer's own account is told the order's facts themselves) and the fold moves what get-node lists of it (<see cref="OperatorHears"/>):
+    /// never its metering, its landings, its port or its output, which are the renter's.
     /// </summary>
     private AccountEvent[] TellOrder(PlatformDoc doc, string eventName)
     {
@@ -575,8 +575,11 @@ public partial class SynchroniserService
         _publisherService.PublishToTenant(account, new OrderChanged { TenantId = account, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
         if (doc.NodeTenantId is not { Length: > 0 } operatorAccount || operatorAccount == account) return [];
         _publisherService.PublishToTenant(operatorAccount, new OrderChanged { TenantId = operatorAccount, OrderId = doc.Id, Phase = doc.Phase ?? string.Empty, Event = eventName, Applies = doc.Applies }, LiveProcessingStarted);
-        return doc.NodeId is { Length: > 0 } node && eventName != nameof(Market.RunMeteredV1) ? [OperatorNodeChangedOn(operatorAccount, node, doc.NodeName, eventName, doc.Applies)] : [];
+        return doc.NodeId is { Length: > 0 } node && OperatorHears.Contains(Unversioned(eventName)) ? [OperatorNodeChangedOn(operatorAccount, node, doc.NodeName, eventName, doc.Applies)] : [];
     }
+
+    /// <summary>The folds of another account's order that move what its node's get-node lists: placed, a node fact, a stop asked, an end (its requeue off the node is told apart).</summary>
+    private static readonly HashSet<string> OperatorHears = ["JobPlaced", "NodeFactReported", "JobStopping", "JobFailed", "JobStopped"];
 
     /// <summary>
     /// <c>OrderChanged</c> on the ordering account's stream (spec#246) for a fold that tells no fact of its own (its inputs resolved,
@@ -611,8 +614,8 @@ public partial class SynchroniserService
         List<AccountEvent> told = [new(order.TenantId!, Envelope(type, data, order.Id, at, sameAccount ? node : null, nodeOnly: false))];
         if (nodeCopy is not null)
             told.Add(new(order.NodeTenantId!, Envelope(type, nodeCopy, order.Id, at, node, nodeOnly: true)));
-        told.Add(admin);
         told.AddRange(operatorTold);
+        told.Add(admin);
         _changes.Append(Recorded, told);
     }
 

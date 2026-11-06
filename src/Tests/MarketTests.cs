@@ -232,6 +232,22 @@ public class MarketTests
     }
 
     [Test]
+    public void The_operator_hears_another_accounts_order_end_on_its_node_but_never_its_output_and_the_admin_feed_is_still_told_last()
+    {
+        Queue();
+        Place();
+        Fact("JobStarted", "f-1");
+        Send(new JobStoppedV1 { Reason = "stopped by its client", EndedAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Send(new OutputsStoredV1 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1 }], FileCount = 1, Seconds = 3, StoredAt = T0.AddSeconds(40) }, OrderId, Orderer, T0.AddSeconds(40));
+
+        Assert.That(_stream.Appended.Where(a => a.TenantId == Host && a.Envelope["type"]!.GetValue<string>() == "NodeChanged").Select(a => a.Envelope["data"]!["event"]!.GetValue<string>()),
+            Is.EqualTo(new[] { "JobPlaced", "NodeFactReported", "JobStopped" }), "the result is the renter's");
+        Assert.That(_stream.Appended.Last().TenantId, Is.EqualTo(SynchroniserService.AdminFeed));
+        var factTold = _stream.Appended.SkipWhile(a => a.Envelope["type"]!.GetValue<string>() != "JobStarted").Take(3).Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>()));
+        Assert.That(factTold, Is.EqualTo(new[] { (Orderer, "JobStarted"), (Host, "NodeChanged"), (SynchroniserService.AdminFeed, "JobStarted") }), "a node fact's append ends with the admin feed's copy");
+    }
+
+    [Test]
     public void An_order_on_the_accounts_own_node_tells_no_operator_NodeChanged()
     {
         Queue();
@@ -641,7 +657,7 @@ public class MarketTests
             Is.EqualTo(new[]
             {
                 (Orderer, "JobQueued"), (SynchroniserService.AdminFeed, "JobQueued"), (Host, "NodeChanged"), (SynchroniserService.AdminFeed, "NodeRegistered"),
-                (Orderer, "JobPlaced"), (Host, "JobPlaced"), (SynchroniserService.AdminFeed, "JobPlaced"), (Host, "NodeChanged"),
+                (Orderer, "JobPlaced"), (Host, "JobPlaced"), (Host, "NodeChanged"), (SynchroniserService.AdminFeed, "JobPlaced"),
                 (Host, "NodeStateChanged"), (SynchroniserService.AdminFeed, "NodeStateChanged")
             }), "the placement's copies go in the one append, the admin feed's last");
         Assert.That(hub.Told.All(t => !t.Live), Is.True);

@@ -133,9 +133,9 @@ invited alone are not told. A change
 to one of the account's nodes but its state (registered, a key replaced or revoked, onboarding started, onboarded, opened,
 closed, retired) is told to the node's account as `NodeChanged` (`node`, its name, and `event`, the event's name without its
 version, correlated by the node's id; never its key's hash or label, never addressed to the node), so its host pages re-read;
-its state is `NodeStateChanged`, above. When another account's order moves on the node (placed, a node fact, a stop, an end,
-requeued off it; never its metering), the node's account is told `NodeChanged` too, in the order's append, with the order's
-event: neither the order nor its account, since the node's own copy is kept to the node and its person re-reads get-node. A
+its state is `NodeStateChanged`, above. When another account's order moves on the node (placed, a node fact, a stop asked, an end,
+requeued off it; never its metering, its landings, its port or its output, which are the renter's), the node's account is
+told `NodeChanged` too, in the order's append before the admin feed's copy, with the order's event: neither the order nor its account, since the node's own copy is kept to the node and its person re-reads get-node. A
 fold of an order that tells no fact of its own (`InputsResolvedV1`, `OutputListedV1`, a node fact that is no CloudEvent) tells
 the ordering account `OrderChanged` (`order`, `event`, correlated by the order), so its order page and its agent re-read
 get-order. An agent's registration approved, denied or claimed tells the account that decided `RegistrationChanged` (`status`,

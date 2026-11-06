@@ -23,7 +23,8 @@ repository's own that it holds every change to, and what its reviewer reads with
   a change to one of its nodes but its state as `NodeChanged` (the node's name and the event's name, never its key), and a
   change to a workspace's people as `WorkspaceChanged` (the workspace's id and the event's name, never an email) to the workspace,
   each person it concerns and the accounts an invitation is for, looked up by its email only when the stream or the hub will tell it.
-  Another account's order moving on a node (never its metering) is `NodeChanged` to the node's account, never naming the order; an
+  Another account's order moving on a node (placed, a node fact, a stop, an end, requeued off it; never its metering, landings,
+  port or output) is `NodeChanged` to the node's account, never naming the order; an
   order's fold with no fact of its own is `OrderChanged` (the order's id and the event's name); a registration decided or claimed
   is `RegistrationChanged` (its status and the agent's label, never its id nor its code); an object stored or deleted is
   `StorageChanged` (the event's name, never the key).
