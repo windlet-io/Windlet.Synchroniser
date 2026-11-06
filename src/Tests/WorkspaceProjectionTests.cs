@@ -306,6 +306,40 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
+    public void A_close_tried_again_after_one_of_its_writes_failed_takes_out_and_tells_everyone_its_first_try_found()
+    {
+        var (stream, sut) = WithStream();
+        sut.StartLiveProcessing();
+        _store.Index(new PlatformDoc { Id = "luca", DocType = DocTypes.Account, TenantId = "luca", Email = "luca@example.com" }, "luca");
+        foreach (var (evt, at) in new (object, DateTime)[]
+        {
+            (new WorkspaceCreatedV1 { Name = "Acme Robotics", OwnerId = Owner, OwnerEmail = "owner@example.com", CreatedAt = T0 }, T0),
+            (new WorkspaceOnboardedV1 { Name = "Acme Robotics", OwnerId = Owner, CreatedAt = T0 }, T0),
+            (new MemberInvitedV1 { InvitationId = Invitation, Email = "maria@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, Role = "member", InvitedAt = T0, ExpiresAt = T0.AddDays(14) }, T0),
+            (new MemberJoinedV1 { InvitationId = Invitation, MemberId = Maria, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddHours(1) }, T0.AddHours(1)),
+            (new MemberInvitedV1 { InvitationId = "a1b2c3d4-0000-4000-8000-000000000003", Email = "luca@example.com", WorkspaceName = "Acme Robotics", InvitedBy = Owner, Role = "member", InvitedAt = T0.AddHours(2), ExpiresAt = T0.AddDays(14) }, T0.AddHours(2)),
+        })
+        {
+            var (d, m) = Events.Of(evt, Workspace, Workspace, at);
+            sut.ProcessEventAppeared(evt.GetType().Name, d, m);
+        }
+        stream.Appended.Clear();
+
+        // The first try takes the owner out (both documents), then Maria's Member, and fails on Maria's Membership.
+        var removals = 0;
+        _store.OnRemove = (id, _) => { if (++removals == 4) throw new StoreUnavailableException("Delete failed: 503"); };
+        var (data, metadata) = Events.Of(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddDays(1) }, Workspace, Workspace, T0.AddDays(1));
+        Assert.Throws<StoreUnavailableException>(() => sut.ProcessEventAppeared(nameof(WorkspaceClosedV1), data, metadata));
+        sut.ProcessEventAppeared(nameof(WorkspaceClosedV1), data, metadata);
+
+        Assert.That((Find($"member:{Owner}", Workspace), Find($"membership:{Workspace}", Owner), Find($"member:{Maria}", Workspace), Find($"membership:{Workspace}", Maria)),
+            Is.EqualTo(((PlatformDoc?)null, (PlatformDoc?)null, (PlatformDoc?)null, (PlatformDoc?)null)), "nobody is left in a closed workspace, nor holds it in their list");
+        Assert.That(Find("a1b2c3d4-0000-4000-8000-000000000003", Platform)!.Status, Is.EqualTo("closed"));
+        Assert.That(stream.Appended.Select(a => a.TenantId), Is.EquivalentTo(new[] { Workspace, Owner, Maria, "luca" }), "everyone it took out, and Luca whose invitation it closed: once each");
+        Assert.That(Find(Workspace, Workspace)!.ClosingJson, Does.Not.Contain("@"), "ids only");
+    }
+
+    [Test]
     public void A_close_whose_search_is_refused_is_still_projected_and_told_to_all_but_the_invited()
     {
         var (stream, sut) = WithStream();

@@ -99,6 +99,12 @@ public class PlatformDoc : IPartitionedDocument
     public string? Name { get; set; }
     /// <summary>Workspace: its owner, the person who created it or the member they handed it to (their own account id).</summary>
     public string? OwnerId { get; set; }
+    /// <summary>
+    /// Workspace, once its close began: who the close takes out and tells, as found before its first write ({people, invitations,
+    /// invited}: account ids, invitation ids, the accounts an invitation is for), so the close tried again after a write failed
+    /// takes out and tells the same, though what it had removed is gone. Ids only, never an email.
+    /// </summary>
+    public string? ClosingJson { get; set; }
     /// <summary>The legal entity the account's invoices name, as it stands now, once it is set.</summary>
     public string? LegalName { get; set; }
     public string? RegistrationNumber { get; set; }

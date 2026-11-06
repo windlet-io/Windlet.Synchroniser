@@ -21,7 +21,9 @@ public class InMemoryStore<T> : IMultiTenantIndexer<T>, IMultiTenantDataReader<T
     public void Index(T doc, string? tenantId) { Docs[Key(tenantId, doc.Id)] = doc; Writes.Add(doc.Id); }
     public void IndexMany(IEnumerable<T> docs, string? tenantId) { foreach (var d in docs) Index(d, tenantId); }
     public void Remove(string id) => Remove(id, null);
-    public void Remove(string id, string? tenantId) => Docs.Remove(Key(tenantId, id));
+    /// <summary>Runs before each removal: a test throws there to fail one write as Elasticsearch would.</summary>
+    public Action<string, string?>? OnRemove { get; set; }
+    public void Remove(string id, string? tenantId) { OnRemove?.Invoke(id, tenantId); Docs.Remove(Key(tenantId, id)); }
     public void RemoveMany(IEnumerable<string> ids, string tenantId) { foreach (var id in ids) Remove(id, tenantId); }
     public void DeleteIndex(string tenantId) { foreach (var k in Docs.Keys.Where(k => k.StartsWith(tenantId.ToLowerInvariant() + "|")).ToList()) Docs.Remove(k); }
     public void WithNoDelay() { }

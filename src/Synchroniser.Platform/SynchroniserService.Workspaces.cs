@@ -132,14 +132,33 @@ public partial class SynchroniserService
         if (!Tenant(metadata, out var ctx, out var workspace)) return;
         var e = data.ToEvent<WorkspaceClosedV1>();
         var at = At(e.ClosedAt, ctx);
+        var closing = Closing(workspace, at);
+        foreach (var person in closing.People) DropMember(workspace, person);
+        foreach (var invitation in closing.Invitations) AnswerInvitation(invitation, "closed", at);
+        TellWorkspace(workspace, nameof(WorkspaceClosedV1), at, [.. closing.People, .. closing.Invited]);
+    }
+
+    private sealed record ClosingAudience(List<string> People, List<string> Invitations, List<string> Invited);
+
+    /// <summary>
+    /// Who a close takes out and tells: as its first try found them, kept on the workspace's account (ClosingJson) before anything is
+    /// removed, since a close tried again after one of its writes failed reads no member and no invitation it had already taken.
+    /// Who an invitation is for is looked up first too: an unanswered search tries the fold again.
+    /// </summary>
+    private ClosingAudience Closing(string workspace, DateTime at)
+    {
+        var found = Load(workspace, workspace, DocTypes.Account, nameof(WorkspaceClosedV1), out var account);
+        if (found && account.ClosingJson is { Length: > 0 } kept && JsonSerializer.Deserialize<ClosingAudience>(kept) is { } again)
+            return again;
         var people = _dataReader.MembersOf(workspace).Select(m => Account(m.MemberId ?? string.Empty)).Where(p => p.Length > 0).ToList();
         var waiting = _dataReader.PendingInvitationsOf(workspace);
-        // Who to tell is found before anything is written: tried again after an unanswered search, this fold would read no member and
-        // no invitation still waiting. (A fold whose writes leave what it reads, an invitation's, may look up after them.)
-        var invited = Invited(waiting.Select(i => i.Email));
-        foreach (var person in people) DropMember(workspace, person);
-        foreach (var invitation in waiting) AnswerInvitation(invitation.Id, "closed", at);
-        TellWorkspace(workspace, nameof(WorkspaceClosedV1), at, [.. people, .. invited]);
+        var closing = new ClosingAudience(people, waiting.Select(i => i.Id).ToList(), Invited(waiting.Select(i => i.Email)).ToList());
+        if (found)
+        {
+            account.ClosingJson = JsonSerializer.Serialize(closing); account.Applies = at;
+            Indexer.Index(account, workspace);
+        }
+        return closing;
     }
 
     /// <summary>
