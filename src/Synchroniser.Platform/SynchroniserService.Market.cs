@@ -82,33 +82,51 @@ public partial class SynchroniserService
     /// An order by an offer or a filter (spec#252): what it asked for and the offers it accepts at their queued prices go on the order,
     /// and its price is the highest accepted, which the account's cap holds until its placement sets one (spec#253). No size.
     /// </summary>
-    private void HandleJobQueuedV9(JsonElement data, JsonElement metadata)
+    private void HandleJobQueuedV9(JsonElement data, JsonElement metadata) =>
+        QueuedByOffer(data.ToEvent<Market.JobQueuedV9>(), metadata, nameof(Market.JobQueuedV9));
+
+    /// <summary>As the ninth, with the floors a node must meet to be given it (spec#287), which market-pm reads off the board after a restart.</summary>
+    private void HandleJobQueuedV11(JsonElement data, JsonElement metadata)
     {
-        var e = data.ToEvent<Market.JobQueuedV9>();
+        var e = data.ToEvent<Market.JobQueuedV11>();
+        QueuedByOffer(e, metadata, nameof(Market.JobQueuedV11), e.ImageRoomFloorBytes, e.DownloadFloorBytesPerSecond);
+    }
+
+    /// <summary>As the eighth, by size, with the floors a node must meet to be given it (spec#287); a disk only when it has one.</summary>
+    private void HandleJobQueuedV10(JsonElement data, JsonElement metadata)
+    {
+        var e = data.ToEvent<Market.JobQueuedV10>();
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV10), e.DiskBytes, e.DiskBytes is null ? null : e.Inputs ?? [], e.ImageBytes, e.Network,
+            e.Network is null ? null : e.Sites ?? [], e.Port, e.Endpoint, e.Land ? true : null, imageRoomFloorBytes: e.ImageRoomFloorBytes, downloadFloorBytesPerSecond: e.DownloadFloorBytesPerSecond);
+    }
+
+    private void QueuedByOffer(Market.JobQueuedV9 e, JsonElement metadata, string eventName, long? imageRoomFloorBytes = null, long? downloadFloorBytesPerSecond = null)
+    {
         var accepted = (e.Accepted ?? []).Where(a => a is not null).ToList();
         if (accepted.Count == 0 || Text(e.Asked) is not { } asked)
         {
-            Logger.LogError("JobQueuedV9 {Id} names no offer it accepts: not projected", EventContext.From(metadata).CorrelationId);
+            Logger.LogError("{Event} {Id} names no offer it accepts: not projected", eventName, EventContext.From(metadata).CorrelationId);
             return;
         }
         e.Size = null!;
         e.PricePerSecond = accepted.Max(a => a.PricePerSecond);
-        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), nameof(Market.JobQueuedV9), e.DiskBytes, e.DiskBytes is null ? null : e.Inputs ?? [], e.ImageBytes, e.Network,
+        Queued(e, e.HostMemoryBytes, EventContext.From(metadata), eventName, e.DiskBytes, e.DiskBytes is null ? null : e.Inputs ?? [], e.ImageBytes, e.Network,
             e.Network is null ? null : e.Sites ?? [], e.Port, e.Endpoint, e.Land ? true : null,
             asked, Flat.Json(accepted.Select(a => new JsonObject
             {
                 ["offer"] = a.Offer, ["model"] = a.Model, ["price_per_second"] = a.PricePerSecond,
                 ["device_names"] = new JsonArray([.. (a.DeviceNames ?? []).Select(n => (JsonNode)JsonValue.Create(n)!)])
-            }).ToList()));
+            }).ToList()), imageRoomFloorBytes, downloadFloorBytesPerSecond);
     }
 
     /// <summary>
     /// An order taken, on any version: the second adds the host memory floor its node must give it, the third its disk and inputs,
     /// the fourth its image's size from the platform's registry, which market-pm holds a node's image bound to, the sixth its network
     /// and the sites it may reach, which its node is told when it is placed, the seventh its port, which its node is told too, and the
-    /// address the gateway answers it at, which only its account is, once the job answers, and the eighth that it lands, which its node is told too.
+    /// address the gateway answers it at, which only its account is, once the job answers, and the eighth that it lands, which its node is told too;
+    /// the tenth and eleventh the floors a node must meet to be given it (spec#287), kept on the order for market-pm and never told to the account.
     /// </summary>
-    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null, bool? land = null, string? asked = null, string? acceptedJson = null)
+    private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null, bool? land = null, string? asked = null, string? acceptedJson = null, long? imageRoomFloorBytes = null, long? downloadFloorBytesPerSecond = null)
     {
         var account = ctx.TenantId ?? Account(e.TenantId);
         if (_dataReader.TryGet(ctx.CorrelationId, account, out var held) && held.DocType != DocTypes.Order)
@@ -125,7 +143,7 @@ public partial class SynchroniserService
             ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind),
             DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs), ImageBytes = imageBytes,
             Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites), Port = port, Endpoint = Text(endpoint), Land = land,
-            Asked = asked, AcceptedJson = acceptedJson
+            Asked = asked, AcceptedJson = acceptedJson, ImageRoomFloorBytes = imageRoomFloorBytes, DownloadFloorBytesPerSecond = downloadFloorBytesPerSecond
         };
         Indexer.Index(doc, account);
         var operatorTold = TellOrder(doc, eventName);

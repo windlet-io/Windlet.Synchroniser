@@ -696,6 +696,31 @@ public class MarketTests
     }
 
     [Test]
+    public void An_order_taken_with_floors_keeps_them_on_its_document_for_market_pm_and_tells_its_account_none_of_them()
+    {
+        Send(new JobQueuedV10
+        {
+            TenantId = Orderer, Size = "large", Image = "img", MemoryBytes = 34359738368, ComputeApi = "cuda", DiskBytes = 107374182400, ImageBytes = 500,
+            ImageRoomFloorBytes = 53687091200, DownloadFloorBytesPerSecond = 15_000_000, Currency = "EUR", QueuedAt = T0
+        }, OrderId, Orderer);
+        Send(new JobQueuedV11
+        {
+            TenantId = Orderer, Size = null!, Asked = "rtx-5090", Image = "img", MemoryBytes = 34359738368, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0,
+            ImageRoomFloorBytes = 53687091200, DownloadFloorBytesPerSecond = 15_000_000,
+            Accepted = [new AcceptedOffer { Offer = "rtx-5090", PricePerSecond = 0.00019, Model = "RTX 5090", DeviceNames = ["NVIDIA GeForce RTX 5090"] }]
+        }, "8d2e7f3a-4b5c-4d6e-9f0a-1b2c3d4e5f60", Orderer);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.Size, Order.DiskBytes, Order.ImageBytes, Order.ImageRoomFloorBytes, Order.DownloadFloorBytesPerSecond),
+                Is.EqualTo(("large", (long?)107374182400, (long?)500, (long?)53687091200, (long?)15_000_000)));
+            var byOffer = _store["8d2e7f3a-4b5c-4d6e-9f0a-1b2c3d4e5f60", Orderer];
+            Assert.That((byOffer.Asked, byOffer.ImageRoomFloorBytes, byOffer.DownloadFloorBytesPerSecond), Is.EqualTo(("rtx-5090", (long?)53687091200, (long?)15_000_000)));
+            Assert.That(Told("JobQueued").Select(t => t.Envelope["data"]!.ToJsonString()), Has.All.Not.Contain("floor").IgnoreCase, "a floor is the platform's, not told to the account");
+        });
+    }
+
+    [Test]
     public void An_order_by_an_offer_is_placed_and_requeued_naming_what_it_asked_for_and_no_size()
     {
         Send(new JobQueuedV9

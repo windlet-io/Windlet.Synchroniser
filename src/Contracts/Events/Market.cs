@@ -241,6 +241,31 @@ public class JobQueuedV9 : JobQueuedV2
     public bool Land { get; set; }
 }
 
+/// <summary>
+/// An order by size taken with the floors a node must meet to be given it (spec#287): the least image it can pull and the least speed its
+/// link measured, with every field the eighth version carries when the order has it, its disk among them when it has one.
+/// </summary>
+public class JobQueuedV10 : JobQueuedV2
+{
+    public long? DiskBytes { get; set; }
+    public long? ImageBytes { get; set; }
+    public long? ImageRoomFloorBytes { get; set; }
+    public long? DownloadFloorBytesPerSecond { get; set; }
+    public List<string>? Inputs { get; set; }
+    public string? Network { get; set; }
+    public List<string>? Sites { get; set; }
+    public int? Port { get; set; }
+    public string? Endpoint { get; set; }
+    public bool Land { get; set; }
+}
+
+/// <summary>An order by an offer or a filter taken with the floors a node must meet to be given it (spec#287), and every field of the ninth version.</summary>
+public class JobQueuedV11 : JobQueuedV9
+{
+    public long? ImageRoomFloorBytes { get; set; }
+    public long? DownloadFloorBytesPerSecond { get; set; }
+}
+
 /// <summary>One offer an order by an offer or a filter accepts, at its price per second when the order was queued.</summary>
 public class AcceptedOffer
 {

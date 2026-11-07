@@ -294,6 +294,9 @@ public class PlatformDoc : IPartitionedDocument
     public long? DiskBytes { get; set; }
     /// <summary>The order's image's layers as the platform's registry holds them, written by the edge (null when the image is elsewhere): what market-pm holds a node's image bound to.</summary>
     public long? ImageBytes { get; set; }
+    /// <summary>Order: the least image a node must be able to pull to be given it, and the least speed its link measured (spec#287), as its size held them when it was taken; null when it had none.</summary>
+    public long? ImageRoomFloorBytes { get; set; }
+    public long? DownloadFloorBytesPerSecond { get; set; }
     /// <summary>What the order asked to reach (sites; null for no network at all): the node it is placed on must offer it.</summary>
     public string? Network { get; set; }
     /// <summary>The sites the order may reach, as the edge read them when it was taken, a JSON array; null without a network.</summary>
