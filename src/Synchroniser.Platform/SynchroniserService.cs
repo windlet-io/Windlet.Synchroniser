@@ -512,10 +512,16 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         apply(doc, e);
         doc.Applies = appliesOf(e);
         Indexer.Index(doc, PlatformTenantId);
-        // The account that decided hears it, without the registration's id (its device code); an administrator's has no account.
+        // The account that decided hears it, without the registration's id (its device code); an administrator's goes on the admin feed.
         if (docType == DocTypes.Registration && doc.TenantId is { Length: > 0 } account)
             _changes.Append(Recorded, [RegistrationChangedOn(account, doc, typeof(TEvent).Name)]);
+        else if (docType == DocTypes.AdminRegistration)
+            _changes.Append(Recorded, [AdminRegistrationChangedOn(doc, typeof(TEvent).Name)]);
     }
+
+    /// <summary>An administrator's registration decided or claimed, on the admin feed: its status, the agent's label and the event's name, with the deciding administrator as correlation id; never its id (a device code), its code or an email.</summary>
+    public static AccountEvent AdminRegistrationChangedOn(PlatformDoc registration, string eventName) =>
+        new(AdminFeed, Envelope("AdminRegistrationChanged", new JsonObject { ["status"] = registration.Status, ["agent"] = registration.AgentLabel, ["event"] = Unversioned(eventName) }, registration.AdminId ?? AdminFeed, registration.Applies, node: null, nodeOnly: false));
 
     /// <summary>The administrator's document is born with their first key and kept after: one key, the newest hash.</summary>
     private void HandleAdminKeyIssuedV1(JsonElement data, JsonElement metadata)
@@ -538,6 +544,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         doc.KeyHash = e.Hash; doc.KeyLabel = e.Label ?? string.Empty; doc.KeyCreatedAt = at; doc.Applies = at;
         if (Text(e.Email) is { } email) doc.Email = email;
         Indexer.Index(doc, PlatformTenantId);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(PlatformTenantId);
+        _changes.Append(Recorded, [new AccountEvent(AdminFeed, Envelope("AdminKeyIssued", new JsonObject { ["admin"] = ctx.CorrelationId }, ctx.CorrelationId, at, node: null, nodeOnly: false))]);
     }
 
     private void HandleAdminKeyRevokedV1(JsonElement data, JsonElement metadata)

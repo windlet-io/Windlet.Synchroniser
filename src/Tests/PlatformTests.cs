@@ -402,6 +402,27 @@ public class PlatformTests
         Assert.That(_stream.Appended.Select(t => t.TenantId), Is.All.EqualTo(SynchroniserService.AdminFeed));
     }
 
+    [Test]
+    public void An_administrators_registration_decided_or_claimed_and_their_key_issued_are_told_on_the_admin_feed_naming_no_code_nor_email()
+    {
+        const string registration = "admin-device-code-secret"; const string admin = "admin-1";
+        Send(new AdminRegistrationRequestedV1 { AgentLabel = "Claude Code", UserCode = "CDFGHJKM", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, registration, tenant: null);
+        Send(new AdminRegistrationApprovedV1 { AdminId = admin, AdminEmail = "owner@windlet.io", ApprovedAt = T0.AddMinutes(1) }, registration, tenant: null);
+        Send(new AdminRegistrationClaimedV1 { AdminId = admin, KeyLabel = "Claude Code", ClaimedAt = T0.AddMinutes(2) }, registration, tenant: null);
+        Send(new AdminKeyIssuedV1 { Hash = new string('c', 64), Label = "Claude Code", Email = "owner@windlet.io", IssuedAt = T0.AddMinutes(2) }, admin, tenant: null);
+        Send(new AdminRegistrationRequestedV1 { AgentLabel = "Other", UserCode = "BCDFGHJK", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, "other-device-code", tenant: null);
+        Send(new AdminRegistrationDeniedV1 { AdminId = admin, DeniedAt = T0.AddMinutes(3) }, "other-device-code", tenant: null);
+
+        var told = _stream.Appended.Select(t => (t.TenantId, Type: t.Envelope["type"]!.GetValue<string>(), Data: t.Envelope["data"]!)).ToList();
+        Assert.That(told.Select(t => t.TenantId), Is.All.EqualTo(SynchroniserService.AdminFeed));
+        Assert.That(told.Select(t => (t.Type, t.Type == "AdminKeyIssued" ? t.Data["admin"]!.GetValue<string>() : t.Data["status"]!.GetValue<string>() + "/" + t.Data["event"]!.GetValue<string>())),
+            Is.EqualTo(new[] { ("AdminRegistrationChanged", "approved/AdminRegistrationApproved"), ("AdminRegistrationChanged", "claimed/AdminRegistrationClaimed"), ("AdminKeyIssued", admin), ("AdminRegistrationChanged", "denied/AdminRegistrationDenied") }),
+            "a request alone tells nothing: the page that looks a code up reads it");
+        Assert.That(told.Where(t => t.Type == "AdminRegistrationChanged").Select(t => t.Data["agent"]!.GetValue<string>()), Is.EqualTo(new[] { "Claude Code", "Claude Code", "Other" }));
+        var all = string.Join("", _stream.Appended.Select(t => t.Envelope.ToJsonString()));
+        Assert.That(new[] { "device-code", "CDFGHJKM", "BCDFGHJK", "owner@windlet.io", new string('c', 64) }.Where(all.Contains), Is.Empty, "no registration id, code, email or hash");
+    }
+
     // ── the streams read ──
 
     /// <summary>
