@@ -368,6 +368,8 @@ public class PlatformTests
     public void A_registration_tells_the_account_that_decided_and_never_names_the_registration()
     {
         const string deviceCode = "k3y-th4t-r3d33ms-4-k3y";
+        var searchableWhenTold = new List<string[]>();
+        _stream.OnAppend = (_, envelope) => { if (envelope["type"]!.GetValue<string>() == "RegistrationChanged") searchableWhenTold.Add(_store.MadeSearchable.ToArray()); _store.MadeSearchable.Clear(); };
         Send(new RegistrationRequestedV1 { AgentLabel = "agent", UserCode = "7HGDC6W7", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, deviceCode, tenant: null);
         Assert.That(_stream.Appended, Is.Empty, "a request belongs to nobody yet");
         Send(new RegistrationApprovedV1 { TenantId = Tenant, ApprovedAt = T0.AddMinutes(1) }, deviceCode, Tenant);
@@ -377,6 +379,7 @@ public class PlatformTests
         Assert.That(told.Select(t => (t.TenantId, t.Envelope["correlationid"]!.GetValue<string>(), t.Envelope["data"]!["status"]!.GetValue<string>(), t.Envelope["data"]!["agent"]!.GetValue<string>())),
             Is.EqualTo(new[] { (Tenant, Tenant, "approved", "agent"), (Tenant, Tenant, "claimed", "agent") }), "the approving page follows its agent by the label it showed");
         Assert.That(string.Join("", told.Select(t => t.Envelope.ToJsonString())), Does.Not.Contain(deviceCode).And.Not.Contain("7HGDC6W7"));
+        Assert.That(searchableWhenTold, Has.Count.EqualTo(2).And.All.Contain(SynchroniserService.PlatformTenantId), "the request is searchable before its account is told");
     }
 
     [Test]
@@ -406,6 +409,8 @@ public class PlatformTests
     public void An_administrators_registration_decided_or_claimed_and_their_key_issued_are_told_on_the_admin_feed_naming_no_code_nor_email()
     {
         const string registration = "admin-device-code-secret"; const string admin = "admin-1";
+        var searchableWhenTold = new List<string[]>();
+        _stream.OnAppend = (_, envelope) => { if (envelope["type"]!.GetValue<string>() == "AdminRegistrationChanged") searchableWhenTold.Add(_store.MadeSearchable.ToArray()); _store.MadeSearchable.Clear(); };
         Send(new AdminRegistrationRequestedV1 { AgentLabel = "Claude Code", UserCode = "CDFGHJKM", CreatedAt = T0, ExpiresAt = T0.AddMinutes(15) }, registration, tenant: null);
         Send(new AdminRegistrationApprovedV1 { AdminId = admin, AdminEmail = "owner@windlet.io", ApprovedAt = T0.AddMinutes(1) }, registration, tenant: null);
         Send(new AdminRegistrationClaimedV1 { AdminId = admin, KeyLabel = "Claude Code", ClaimedAt = T0.AddMinutes(2) }, registration, tenant: null);
@@ -421,6 +426,8 @@ public class PlatformTests
         Assert.That(told.Where(t => t.Type == "AdminRegistrationChanged").Select(t => t.Data["agent"]!.GetValue<string>()), Is.EqualTo(new[] { "Claude Code", "Claude Code", "Other" }));
         var all = string.Join("", _stream.Appended.Select(t => t.Envelope.ToJsonString()));
         Assert.That(new[] { "device-code", "CDFGHJKM", "BCDFGHJK", "owner@windlet.io", new string('c', 64) }.Where(all.Contains), Is.Empty, "no registration id, code, email or hash");
+        Assert.That(searchableWhenTold, Has.Count.EqualTo(3).And.All.Contain(SynchroniserService.PlatformTenantId),
+            "the activate page looks the code up again by a search: the request is searchable before it is told");
     }
 
     // ── the streams read ──

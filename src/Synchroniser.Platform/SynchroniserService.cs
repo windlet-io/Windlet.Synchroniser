@@ -513,6 +513,9 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         doc.Applies = appliesOf(e);
         Indexer.Index(doc, PlatformTenantId);
         // The account that decided hears it, without the registration's id (its device code); an administrator's goes on the admin feed.
+        // The page that hears it looks the code up again by a search, so the request is searchable first.
+        var told = docType == DocTypes.AdminRegistration || (docType == DocTypes.Registration && doc.TenantId is { Length: > 0 });
+        if (told && LiveProcessingStarted) Indexer.WaitForIndex(PlatformTenantId);
         if (docType == DocTypes.Registration && doc.TenantId is { Length: > 0 } account)
             _changes.Append(Recorded, [RegistrationChangedOn(account, doc, typeof(TEvent).Name)]);
         else if (docType == DocTypes.AdminRegistration)
