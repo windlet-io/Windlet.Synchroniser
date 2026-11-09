@@ -99,7 +99,7 @@ past the stream's checkpoint, `IChangeStream.Tells`; nobody when the stream is o
 fails the event, which is tried again (so a close looks up before it takes its people out), and one it refused is logged, and the
 invited alone are not told. A change
 to one of the account's nodes but its state (registered, a key replaced or revoked, onboarding started, onboarded, opened,
-closed, retired) is told to the node's account as `NodeChanged` (`node`, its name, and `event`, the event's name without its
+closed, retired, a setting set) is told to the node's account as `NodeChanged` (`node`, its name, and `event`, the event's name without its
 version, correlated by the node's id; never its key's hash or label, never addressed to the node), so its host pages re-read;
 its state is `NodeStateChanged`, above. When another account's order moves on the node (placed, a node fact, a stop asked, an end,
 requeued off it; never its metering, its landings, its port or its output, which are the renter's), the node's account is
