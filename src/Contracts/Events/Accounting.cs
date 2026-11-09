@@ -148,6 +148,16 @@ public class WorkspaceHandedOverV1
     public DateTime HandedOverAt { get; set; }
 }
 
+/// <summary>The owner set a member's role.</summary>
+public class MemberRoleSetV1
+{
+    public string MemberId { get; set; } = string.Empty;
+    public string RoleId { get; set; } = string.Empty;
+    public string PreviousRoleId { get; set; } = string.Empty;
+    public string SetBy { get; set; } = string.Empty;
+    public DateTime SetAt { get; set; }
+}
+
 /// <summary>The mail provider accepted the invitation's email for delivery.</summary>
 public class InvitationEmailedV1
 {

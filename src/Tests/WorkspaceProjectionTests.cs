@@ -211,6 +211,21 @@ public class WorkspaceProjectionTests
     }
 
     [Test]
+    public void A_role_set_by_the_owner_is_in_both_partitions_and_both_hear_it()
+    {
+        Open();
+        InviteAndJoin();
+        _stream.Appended.Clear();
+
+        Send(new MemberRoleSetV1 { MemberId = Maria, RoleId = "admin", PreviousRoleId = "member", SetBy = Owner, SetAt = T0.AddHours(2) }, T0.AddHours(2));
+
+        Assert.That(Find($"member:{Maria}", Workspace)!.Role, Is.EqualTo("admin"), "what the gates read");
+        Assert.That(Find($"membership:{Workspace}", Maria)!.Role, Is.EqualTo("admin"), "what their list shows");
+        Assert.That(Find($"member:{Owner}", Workspace)!.Role, Is.EqualTo("owner"));
+        Assert.That(Told(), Is.EqualTo(new (string, string?)[] { (Workspace, "MemberRoleSet"), (Maria, "MemberRoleSet") }));
+    }
+
+    [Test]
     public void Closing_takes_every_member_out_and_closes_the_invitations_still_waiting()
     {
         Open();

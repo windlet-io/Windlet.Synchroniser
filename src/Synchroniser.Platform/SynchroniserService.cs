@@ -163,6 +163,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(MemberLeftV1), HandleMemberLeftV1 },
         { nameof(WorkspaceClosedV1), HandleWorkspaceClosedV1 },
         { nameof(WorkspaceHandedOverV1), HandleWorkspaceHandedOverV1 },
+        { nameof(MemberRoleSetV1), HandleMemberRoleSetV1 },
         { nameof(InvitationEmailedV1), HandleInvitationEmailedV1 },
         { nameof(InvitationEmailRejectedV1), HandleInvitationEmailRejectedV1 },
         // ── Registering: an agent's registration, in the platform's partition until a person decides ──

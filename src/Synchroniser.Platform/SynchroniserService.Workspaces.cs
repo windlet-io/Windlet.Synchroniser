@@ -172,8 +172,8 @@ public partial class SynchroniserService
         var at = At(e.HandedOverAt, ctx);
         var from = Account(e.FromOwnerId);
         var to = Account(e.ToOwnerId);
-        SetRole(workspace, from, MemberRole, at);
-        SetRole(workspace, to, OwnerRole, at);
+        SetRole(workspace, from, MemberRole, at, nameof(WorkspaceHandedOverV1));
+        SetRole(workspace, to, OwnerRole, at, nameof(WorkspaceHandedOverV1));
         AccountEvent[] owner = [];
         if (Load(workspace, workspace, DocTypes.Account, nameof(WorkspaceHandedOverV1), out var account))
         {
@@ -182,6 +182,17 @@ public partial class SynchroniserService
             owner = [AccountChangedOn(workspace, nameof(WorkspaceHandedOverV1), at)];
         }
         TellWorkspace(workspace, nameof(WorkspaceHandedOverV1), at, [from, to], alsoTold: owner);
+    }
+
+    /// <summary>The owner set a member's role: their two documents say it from now, and the gates read it on the member's next request.</summary>
+    private void HandleMemberRoleSetV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<MemberRoleSetV1>();
+        var at = At(e.SetAt, ctx);
+        var member = Account(e.MemberId);
+        SetRole(workspace, member, RoleOf(e.RoleId), at, nameof(MemberRoleSetV1));
+        TellWorkspace(workspace, nameof(MemberRoleSetV1), at, [member]);
     }
 
     private void HandleInvitationEmailedV1(JsonElement data, JsonElement metadata)
@@ -206,16 +217,16 @@ public partial class SynchroniserService
         TellWorkspace(workspace, nameof(InvitationEmailRejectedV1), at);
     }
 
-    private void SetRole(string workspace, string person, string role, DateTime at)
+    private void SetRole(string workspace, string person, string role, DateTime at, string because)
     {
-        if (Load(MemberDocId(person), workspace, DocTypes.Member, nameof(WorkspaceHandedOverV1), out var member))
+        if (Load(MemberDocId(person), workspace, DocTypes.Member, because, out var member))
         {
             member.Role = role; member.UpdatedAt = at; member.Applies = at;
             Indexer.Index(member, workspace);
         }
         // A lane's account in a real workspace has no list to change (TestAccounts).
         if (TestAccounts.Skips(LiveProcessingStarted, at, person)) return;
-        if (Load(MembershipDocId(workspace), person, DocTypes.Membership, nameof(WorkspaceHandedOverV1), out var membership))
+        if (Load(MembershipDocId(workspace), person, DocTypes.Membership, because, out var membership))
         {
             membership.Role = role; membership.UpdatedAt = at; membership.Applies = at;
             Indexer.Index(membership, person);
