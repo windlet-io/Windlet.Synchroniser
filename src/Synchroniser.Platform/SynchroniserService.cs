@@ -224,6 +224,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.NodeOpenedV1), (d, m) => FoldNode<Market.NodeOpenedV1>(d, m, (doc, e, ctx) => { doc.Status = NodeStatuses.Open; return At(e.OpenedAt, ctx); }, WithStatus) },
         { nameof(Market.NodeClosedV1), (d, m) => FoldNode<Market.NodeClosedV1>(d, m, (doc, e, ctx) => { doc.Status = NodeStatuses.Closed; return At(e.ClosedAt, ctx); }, WithStatus) },
         { nameof(Market.NodeRetiredV1), HandleNodeRetiredV1 },
+        { nameof(Market.NodeSettingSetV1), HandleNodeSettingSetV1 },
     };
 
     // ── Account (ManagingAccount, id = the account id, its own partition) ──

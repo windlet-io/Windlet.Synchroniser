@@ -117,6 +117,8 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? BillingSetAt { get; set; }
     /// <summary>Account, Administrator and Node: SHA-256 hex of the current key, the API's gate compares a presented key's hash with it. NEVER served. Null = no key.</summary>
     public string? KeyHash { get; set; }
+    /// <summary>Node: what its account has set, the setting's name to its value, as JSON; null while nothing is.</summary>
+    public string? NodeSettingsJson { get; set; }
     /// <summary>Who the key was issued to: an agent's label, empty for a key minted on the account page.</summary>
     public string? KeyLabel { get; set; }
     public DateTime? KeyCreatedAt { get; set; }

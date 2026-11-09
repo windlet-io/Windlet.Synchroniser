@@ -522,6 +522,21 @@ public class MarketTests
     }
 
     [Test]
+    public void A_nodes_settings_fold_onto_its_document_and_its_account_hears_of_each()
+    {
+        Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host, T0);
+        var told = _stream.Appended.Count;
+        Send(new NodeSettingSetV1 { Name = "image_bound_bytes", Value = 42949672960, SetAt = T0.AddMinutes(1) }, NodeId, Host, T0.AddMinutes(1));
+        Send(new NodeSettingSetV1 { Name = "cpus", Value = 4, SetAt = T0.AddMinutes(2) }, NodeId, Host, T0.AddMinutes(2));
+        Assert.That(Node().NodeSettingsJson, Is.EqualTo("{\"cpus\":4,\"image_bound_bytes\":42949672960}"));
+        Send(new NodeSettingSetV1 { Name = "cpus", Value = null, SetAt = T0.AddMinutes(3) }, NodeId, Host, T0.AddMinutes(3));
+        Assert.That(Node().NodeSettingsJson, Is.EqualTo("{\"image_bound_bytes\":42949672960}"), "a null puts one back and leaves the others");
+        Send(new NodeSettingSetV1 { Name = "image_bound_bytes", Value = null, SetAt = T0.AddMinutes(4) }, NodeId, Host, T0.AddMinutes(4));
+        Assert.That(Node().NodeSettingsJson, Is.Null, "nothing set is no value at all");
+        Assert.That(_stream.Appended.Skip(told).Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>())), Is.EqualTo(Enumerable.Repeat((Host, "NodeChanged"), 4)));
+    }
+
+    [Test]
     public void A_lifecycle_fact_about_a_node_never_declared_is_logged_as_a_gap()
     {
         Send(new NodeOpenedV1 { OpenedAt = T0 }, NodeId, Host);

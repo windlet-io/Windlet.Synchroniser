@@ -149,6 +149,14 @@ public class NodeClosedV1
     public DateTime ClosedAt { get; set; }
 }
 
+/// <summary>One of the node's settings was set by its account; a null value put it back to the machine's own.</summary>
+public class NodeSettingSetV1
+{
+    public string Name { get; set; } = string.Empty;
+    public long? Value { get; set; }
+    public DateTime SetAt { get; set; }
+}
+
 /// <summary>An administrator retired the node: its key opens nothing, for good.</summary>
 public class NodeRetiredV1
 {

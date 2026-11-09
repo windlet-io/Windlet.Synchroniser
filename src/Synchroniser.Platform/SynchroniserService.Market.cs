@@ -702,6 +702,18 @@ public partial class SynchroniserService
             return doc.KeyCreatedAt.Value;
         });
 
+    private void HandleNodeSettingSetV1(JsonElement data, JsonElement metadata) =>
+        FoldNode<Market.NodeSettingSetV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var settings = string.IsNullOrEmpty(doc.NodeSettingsJson)
+                ? new SortedDictionary<string, long>(StringComparer.Ordinal)
+                : new SortedDictionary<string, long>(JsonSerializer.Deserialize<Dictionary<string, long>>(doc.NodeSettingsJson)!, StringComparer.Ordinal);
+            if (e.Value is { } value) settings[e.Name] = value;
+            else settings.Remove(e.Name);
+            doc.NodeSettingsJson = settings.Count == 0 ? null : JsonSerializer.Serialize(settings);
+            return At(e.SetAt, ctx);
+        });
+
     private void HandleNodeKeyRevokedV1(JsonElement data, JsonElement metadata) =>
         FoldNode<Market.NodeKeyRevokedV1>(data, metadata, (doc, e, ctx) =>
         {
