@@ -120,6 +120,22 @@ public class MarketTests
     }
 
     [Test]
+    public void An_order_an_agent_placed_keeps_the_key_it_was_sent_with_and_one_taken_before_keeps_none()
+    {
+        var evt = new JobQueuedV1
+        {
+            TenantId = Orderer, Size = "gpu-24g", Image = "ghcr.io/example/train:1.2", Args = [], MemoryBytes = 25769803776, ComputeApi = "cuda",
+            PricePerSecond = 0.0004, Currency = "EUR", SenderId = Orderer, SenderKind = "agent", QueuedAt = T0
+        };
+        var (data, meta) = Events.Of(evt, OrderId, Orderer, T0, new Dictionary<string, string> { ["sender-id"] = Orderer, ["sender-kind"] = "agent", ["sender-key"] = "k-2", ["sender-key-label"] = "ci runner" });
+        _sut.ProcessEventAppeared(evt.GetType().Name, data, meta);
+        Assert.That((Order.SenderKey, Order.SenderKeyLabel), Is.EqualTo(((string?)"k-2", (string?)"ci runner")), "spec#311");
+
+        Send(evt, "order-before", Orderer);
+        Assert.That((_store["order-before", Orderer].SenderKey, _store["order-before", Orderer].SenderKeyLabel), Is.EqualTo(((string?)null, (string?)null)));
+    }
+
+    [Test]
     public void An_order_is_folded_in_the_ordering_accounts_partition_with_its_receipt_and_told_as_JobQueued()
     {
         Queue();

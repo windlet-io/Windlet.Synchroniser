@@ -292,6 +292,9 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>Order: who placed it, as the edge read the credential. PlatformSetting: who set it, the event's sender (spec#149).</summary>
     public string? SenderId { get; set; }
     public string? SenderKind { get; set; }
+    /// <summary>Order: the agent key it was placed with, its id on the account and its label (spec#311); null for a person's, or one taken before.</summary>
+    public string? SenderKey { get; set; }
+    public string? SenderKeyLabel { get; set; }
     /// <summary>The disk the order keeps on its node, fixed with the size (null on an order taken before disks were asked).</summary>
     public long? DiskBytes { get; set; }
     /// <summary>The order's image's layers as the platform's registry holds them, written by the edge (null when the image is elsewhere): what market-pm holds a node's image bound to.</summary>

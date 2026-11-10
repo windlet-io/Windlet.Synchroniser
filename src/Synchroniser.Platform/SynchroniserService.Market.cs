@@ -141,6 +141,7 @@ public partial class SynchroniserService
             Cloud = "windlet", Size = e.Size, Phase = OrderPhases.Queued, Attempt = 1, DeadlineSeconds = e.DeadlineSeconds, PricePerSecond = e.PricePerSecond,
             Currency = e.Currency, QueuedAt = at, Image = e.Image, ArgsJson = Flat.Json(e.Args ?? []), MemoryBytes = e.MemoryBytes, ComputeApi = e.ComputeApi,
             ComputeVersion = Text(e.ComputeVersion), HostMemoryBytes = hostMemoryBytes, SenderId = Text(e.SenderId), SenderKind = Text(e.SenderKind),
+            SenderKey = ctx.SenderKey, SenderKeyLabel = ctx.SenderKeyLabel,
             DiskBytes = diskBytes, InputsJson = inputs is null ? null : Flat.Json(inputs), ImageBytes = imageBytes,
             Network = Text(network), SitesJson = sites is null ? null : Flat.Json(sites), Port = port, Endpoint = Text(endpoint), Land = land,
             Asked = asked, AcceptedJson = acceptedJson, ImageRoomFloorBytes = imageRoomFloorBytes, DownloadFloorBytesPerSecond = downloadFloorBytesPerSecond
