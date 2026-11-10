@@ -204,7 +204,7 @@ public partial class SynchroniserService
     /// </summary>
     private static JsonObject QueuedReceipt(PlatformDoc doc)
     {
-        var receipt = Receipt(doc);
+        var receipt = Receipt(doc, placed: false);
         if (doc.Asked is null) return receipt;
         receipt.Remove("offer");
         receipt.Remove("model");
@@ -558,9 +558,9 @@ public partial class SynchroniserService
     /// price until its placement (spec#253) names the offer and model it was placed as and sets that offer's price. Placed on a node of its
     /// own account's, every price on it is 0, however it was ordered (spec#293).
     /// </summary>
-    private static JsonObject Receipt(PlatformDoc doc)
+    private static JsonObject Receipt(PlatformDoc doc, bool placed = true)
     {
-        var own = doc.NodeTenantId is { } nodeTenant && string.Equals(nodeTenant, doc.TenantId, StringComparison.Ordinal);
+        var own = placed && doc.NodeTenantId is { } nodeTenant && string.Equals(nodeTenant, doc.TenantId, StringComparison.Ordinal);
         if (doc.Asked is not { } asked) return new() { ["size"] = doc.Size, ["price_per_second"] = own ? 0d : doc.PricePerSecond, ["currency"] = doc.Currency };
         var accepted = new JsonArray([.. (JsonNode.Parse(doc.AcceptedJson ?? "[]") as JsonArray ?? []).OfType<JsonObject>().Select(a => (JsonNode)new JsonObject
         {
