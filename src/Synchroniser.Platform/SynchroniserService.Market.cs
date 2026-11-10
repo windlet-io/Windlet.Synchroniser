@@ -555,14 +555,16 @@ public partial class SynchroniserService
     /// <summary>
     /// The order's receipt: an order by size names its size, price and currency; one by an offer or a filter (spec#252) names what it
     /// asked for and the offers it accepts at their queued prices (never the device names its cards are matched by), with the highest as its
-    /// price until its placement (spec#253) names the offer and model it was placed as and sets that offer's price.
+    /// price until its placement (spec#253) names the offer and model it was placed as and sets that offer's price. Placed on a node of its
+    /// own account's, every price on it is 0, however it was ordered (spec#293).
     /// </summary>
     private static JsonObject Receipt(PlatformDoc doc)
     {
-        if (doc.Asked is not { } asked) return new() { ["size"] = doc.Size, ["price_per_second"] = doc.PricePerSecond, ["currency"] = doc.Currency };
+        var own = doc.NodeTenantId is { } nodeTenant && string.Equals(nodeTenant, doc.TenantId, StringComparison.Ordinal);
+        if (doc.Asked is not { } asked) return new() { ["size"] = doc.Size, ["price_per_second"] = own ? 0d : doc.PricePerSecond, ["currency"] = doc.Currency };
         var accepted = new JsonArray([.. (JsonNode.Parse(doc.AcceptedJson ?? "[]") as JsonArray ?? []).OfType<JsonObject>().Select(a => (JsonNode)new JsonObject
         {
-            ["offer"] = a["offer"]?.DeepClone(), ["model"] = a["model"]?.DeepClone(), ["price_per_second"] = a["price_per_second"]?.DeepClone()
+            ["offer"] = a["offer"]?.DeepClone(), ["model"] = a["model"]?.DeepClone(), ["price_per_second"] = own ? 0d : a["price_per_second"]?.DeepClone()
         })]);
         var receipt = new JsonObject { ["asked"] = asked, ["accepted"] = accepted };
         if (doc.Offer is { } offer)
@@ -570,7 +572,7 @@ public partial class SynchroniserService
             receipt["offer"] = offer;
             receipt["model"] = doc.Model;
         }
-        receipt["price_per_second"] = doc.PricePerSecond;
+        receipt["price_per_second"] = own ? 0d : doc.PricePerSecond;
         receipt["currency"] = doc.Currency;
         return receipt;
     }

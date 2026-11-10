@@ -775,6 +775,25 @@ public class MarketTests
     }
 
     [Test]
+    public void An_order_placed_on_a_node_of_its_own_account_names_no_price_on_its_receipt()
+    {
+        Send(new JobQueuedV9
+        {
+            TenantId = Orderer, Size = null!, Asked = "cuda-24gb", Image = "img", MemoryBytes = 25769803776, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0,
+            Accepted = [new AcceptedOffer { Offer = "rtx-3090", PricePerSecond = 0.00008, Model = "RTX 3090", DeviceNames = ["NVIDIA GeForce RTX 3090"] }]
+        }, OrderId, Orderer);
+        Send(new JobPlacedV3 { NodeId = NodeId, Node = "lab-a", NodeTenantId = Orderer, Device = "gpu-0", Offer = "rtx-3090", Model = "RTX 3090", PricePerSecond = 0.00008, PlacedAt = T0.AddSeconds(2) }, OrderId, Orderer, T0.AddSeconds(2));
+
+        var receipt = Told("JobPlaced").Single(p => p.TenantId == Orderer).Envelope["data"]!["receipt"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That(Order.PricePerSecond, Is.EqualTo((double?)0.00008), "the fact keeps the offer's price");
+            Assert.That(receipt["price_per_second"]!.GetValue<double>(), Is.Zero, "spec#293: its own node costs it nothing");
+            Assert.That(receipt["accepted"]![0]!["price_per_second"]!.GetValue<double>(), Is.Zero);
+        });
+    }
+
+    [Test]
     public void An_order_by_size_keeps_its_receipt_as_it_was()
     {
         Queue();
