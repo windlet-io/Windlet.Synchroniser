@@ -149,6 +149,19 @@ public class NodeClosedV1
     public DateTime ClosedAt { get; set; }
 }
 
+/// <summary>The node is open and up with nothing to run, since when (spec#333).</summary>
+public class NodeIdledV1
+{
+    public DateTime Since { get; set; }
+    public DateTime IdledAt { get; set; }
+}
+
+/// <summary>The node is idle no longer: it was given something to run, or is no longer open and up (spec#333).</summary>
+public class NodeIdleEndedV1
+{
+    public DateTime EndedAt { get; set; }
+}
+
 /// <summary>One of the node's settings was set by its account; a null value put it back to the machine's own.</summary>
 public class NodeSettingSetV1
 {

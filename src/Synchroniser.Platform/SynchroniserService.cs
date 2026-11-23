@@ -223,9 +223,11 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.NodeOnboardingStartedV1), HandleNodeOnboardingStartedV1 },
         { nameof(Market.NodeOnboardedV1), HandleNodeOnboardedV1 },
         { nameof(Market.NodeOpenedV1), (d, m) => FoldNode<Market.NodeOpenedV1>(d, m, (doc, e, ctx) => { doc.Status = NodeStatuses.Open; return At(e.OpenedAt, ctx); }, WithStatus) },
-        { nameof(Market.NodeClosedV1), (d, m) => FoldNode<Market.NodeClosedV1>(d, m, (doc, e, ctx) => { doc.Status = NodeStatuses.Closed; return At(e.ClosedAt, ctx); }, WithStatus) },
+        { nameof(Market.NodeClosedV1), (d, m) => FoldNode<Market.NodeClosedV1>(d, m, (doc, e, ctx) => { doc.Status = NodeStatuses.Closed; doc.IdleSince = null; return At(e.ClosedAt, ctx); }, WithStatus) },
         { nameof(Market.NodeRetiredV1), HandleNodeRetiredV1 },
         { nameof(Market.NodeSettingSetV1), HandleNodeSettingSetV1 },
+        { nameof(Market.NodeIdledV1), (d, m) => FoldNode<Market.NodeIdledV1>(d, m, (doc, e, ctx) => { doc.IdleSince = At(e.Since, ctx); return At(e.IdledAt, ctx); }) },
+        { nameof(Market.NodeIdleEndedV1), (d, m) => FoldNode<Market.NodeIdleEndedV1>(d, m, (doc, e, ctx) => { doc.IdleSince = null; return At(e.EndedAt, ctx); }) },
     };
 
     // ── Account (ManagingAccount, id = the account id, its own partition) ──

@@ -358,4 +358,7 @@ public class PlatformDoc : IPartitionedDocument
     public string? TokenHash { get; set; }
     public DateTime? OnboardedAt { get; set; }
     public DateTime? RetiredAt { get; set; }
+    /// <summary>Since when the node has been open with nothing to run (NodeIdledV1, spec#333); null once that ended, or it was
+    /// closed, retired or no longer up.</summary>
+    public DateTime? IdleSince { get; set; }
 }

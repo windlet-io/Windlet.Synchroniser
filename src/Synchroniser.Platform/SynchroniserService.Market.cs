@@ -768,7 +768,7 @@ public partial class SynchroniserService
         FoldNode<Market.NodeRetiredV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.RetiredAt, ctx);
-            doc.Status = NodeStatuses.Retired; doc.RetiredAt = at; doc.TokenHash = null; doc.ExpiresAt = null;
+            doc.Status = NodeStatuses.Retired; doc.RetiredAt = at; doc.TokenHash = null; doc.ExpiresAt = null; doc.IdleSince = null;
             if (doc.KeyHash is not null) doc.KeyRevokedAt = at;
             doc.KeyHash = null;
             return at;
@@ -785,13 +785,17 @@ public partial class SynchroniserService
     private static AccountEvent[] AdminStatus(PlatformDoc doc, string? status, DateTime at) =>
         status is null ? [] : [new AccountEvent(AdminFeed, Envelope("NodeStatusChanged", new JsonObject { ["node_id"] = doc.Id, ["node"] = doc.Name, ["status"] = status }, doc.Id, at, node: null, nodeOnly: false))];
 
-    /// <summary>Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state.</summary>
+    /// <summary>
+    /// Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state. A node
+    /// in any state but up is not idle (spec#333): its <c>IdleSince</c> goes with the state, in the same write and the same telling.
+    /// </summary>
     private void HandleNodeStateChangedV1(JsonElement data, JsonElement metadata)
     {
         FoldNode<Market.NodeStateChangedV1>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.ChangedAt, ctx);
             doc.State = e.State;
+            if (e.State != NodeStates.Up) doc.IdleSince = null;
             return at;
         }, (doc, _) =>
         [

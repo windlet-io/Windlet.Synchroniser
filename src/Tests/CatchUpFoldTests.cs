@@ -652,6 +652,43 @@ public class CatchUpFoldTests(Store store)
         Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
     }
 
+    [Test]
+    public void A_start_that_replays_a_nodes_idleness_over_the_last_index_leaves_it_as_the_last_start_did()
+    {
+        const string node = "3f4e5d6c-7b8a-4f9e-8dbc-2a3f4e5d6c7b";
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new Contracts.Events.Market.NodeRegisteredV1 { TenantId = Other, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, T0),
+            (new Contracts.Events.Market.NodeOpenedV1 { OpenedAt = T0.AddMinutes(1) }, T0.AddMinutes(1)),
+            (new Contracts.Events.Market.NodeStateChangedV1 { State = "up", ChangedAt = T0.AddMinutes(2) }, T0.AddMinutes(2)),
+            (new Contracts.Events.Market.NodeIdledV1 { Since = T0.AddMinutes(2), IdledAt = T0.AddMinutes(12) }, T0.AddMinutes(12)),
+            (new Contracts.Events.Market.NodeIdleEndedV1 { EndedAt = T0.AddMinutes(20) }, T0.AddMinutes(20)),
+            (new Contracts.Events.Market.NodeIdledV1 { Since = T0.AddMinutes(30), IdledAt = T0.AddMinutes(40) }, T0.AddMinutes(40)),
+        };
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, node, Other, at);
+        var before = Snapshot();
+        Assert.That(Stored(node, Other)?.IdleSince, Is.EqualTo(T0.AddMinutes(30)), "the date is read back from the index as it was written");
+
+        // This start: the same history from 0 over that index. A node's document waits for the hand-over, so no flush on the way
+        // reads it idle since the first time, nor not idle.
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, at) in history)
+            {
+                again.Send(evt, node, Other, at);
+                again.Repo.FlushAllTenants();
+                Assert.That(Stored(node, Other)?.IdleSince, Is.EqualTo(T0.AddMinutes(30)), $"after {evt.GetType().Name} the index reads an idleness the history has since ended");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
+    }
+
     // ── the checkpoint ───────────────────────────────────────────────────────
 
     private sealed class SavedPositions : IPositionRepository

@@ -552,6 +552,89 @@ public class MarketTests
         Assert.That(_stream.Appended.Skip(told).Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>())), Is.EqualTo(Enumerable.Repeat((Host, "NodeChanged"), 4)));
     }
 
+    private void AnOpenNodeUp()
+    {
+        Send(new NodeRegisteredV1 { TenantId = Host, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0 }, NodeId, Host);
+        Send(new NodeOpenedV1 { OpenedAt = T0.AddSeconds(5) }, NodeId, Host, T0.AddSeconds(5));
+        Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddSeconds(10) }, NodeId, Host, T0.AddSeconds(10));
+    }
+
+    [Test]
+    public void A_node_idled_keeps_since_when_and_its_end_clears_it_each_told_to_its_account_once()
+    {
+        AnOpenNodeUp();
+        var told = _stream.Appended.Count;
+        var appends = _stream.Positions.Count;
+        Send(new NodeIdledV1 { Since = T0.AddMinutes(1), IdledAt = T0.AddMinutes(11) }, NodeId, Host, T0.AddMinutes(11));
+        Assert.That((Node().IdleSince, Node().Applies, Node().State, Node().Status), Is.EqualTo(((DateTime?)T0.AddMinutes(1), T0.AddMinutes(11), (string?)"up", (string?)"open")),
+            "since when it has had nothing to run, not when it was said");
+        Assert.That(_stream.Appended.Skip(told).Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>(), a.Envelope["data"]!["node"]!.GetValue<string>(), a.Envelope["data"]!["event"]!.GetValue<string>(), a.Envelope["correlationid"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Host, "NodeChanged", "lab-a", "NodeIdled", NodeId) }), "its account alone, once: its status has not changed, so the admin feed hears nothing");
+
+        Send(new NodeStateChangedV1 { State = "up", ChangedAt = T0.AddMinutes(12) }, NodeId, Host, T0.AddMinutes(12));
+        Assert.That(Node().IdleSince, Is.EqualTo(T0.AddMinutes(1)), "a node told up again is as idle as it was");
+
+        told = _stream.Appended.Count;
+        Send(new NodeIdleEndedV1 { EndedAt = T0.AddMinutes(20) }, NodeId, Host, T0.AddMinutes(20));
+        Assert.That((Node().IdleSince, Node().Applies), Is.EqualTo(((DateTime?)null, T0.AddMinutes(20))));
+        Assert.That(_stream.Appended.Skip(told).Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>(), a.Envelope["data"]!["event"]!.GetValue<string>())),
+            Is.EqualTo(new[] { (Host, "NodeChanged", "NodeIdleEnded") }));
+        Assert.That(_stream.Positions, Has.Count.EqualTo(appends + 3), "one append per event");
+    }
+
+    [TestCase("closed")]
+    [TestCase("retired")]
+    [TestCase("lost")]
+    [TestCase("registered")]
+    public void An_idle_node_closed_retired_or_no_longer_up_is_idle_no_longer_in_the_same_telling(string how)
+    {
+        AnOpenNodeUp();
+        Send(new NodeIdledV1 { Since = T0.AddMinutes(1), IdledAt = T0.AddMinutes(11) }, NodeId, Host, T0.AddMinutes(11));
+        Assert.That(Node().IdleSince, Is.Not.Null);
+        var appends = _stream.Positions.Count;
+        var told = _stream.Appended.Count;
+        var at = T0.AddMinutes(15);
+        object evt = how switch
+        {
+            "closed" => new NodeClosedV1 { ClosedAt = at },
+            "retired" => new NodeRetiredV1 { RetiredAt = at },
+            _ => new NodeStateChangedV1 { State = how, ChangedAt = at }
+        };
+        Send(evt, NodeId, Host, at);
+        Assert.That(Node().IdleSince, Is.Null);
+        Assert.That(_stream.Positions, Has.Count.EqualTo(appends + 1), "the fold's one append, no second telling for the idleness gone");
+        Assert.That(_stream.Appended.Skip(told).Count(a => a.TenantId == Host), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void An_idle_fact_about_a_node_never_declared_makes_no_document_and_tells_nothing()
+    {
+        Send(new NodeIdledV1 { Since = T0, IdledAt = T0.AddMinutes(10) }, NodeId, Host, T0.AddMinutes(10));
+        Send(new NodeIdleEndedV1 { EndedAt = T0.AddMinutes(11) }, NodeId, Host, T0.AddMinutes(11));
+        Assert.That(_store.OfType(DocTypes.Node), Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
+        Assert.That(_log.Errors, Has.Some.Contains("NodeIdledV1").And.Some.Contains("NodeIdleEndedV1"));
+    }
+
+    [Test]
+    public void An_idle_fact_delivered_again_leaves_its_node_as_it_is()
+    {
+        AnOpenNodeUp();
+        Send(new NodeIdledV1 { Since = T0.AddMinutes(1), IdledAt = T0.AddMinutes(11) }, NodeId, Host, T0.AddMinutes(11));
+        var first = System.Text.Json.JsonSerializer.Serialize(Node());
+        Send(new NodeIdledV1 { Since = T0.AddMinutes(1), IdledAt = T0.AddMinutes(11) }, NodeId, Host, T0.AddMinutes(11));
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(Node()), Is.EqualTo(first));
+
+        Send(new NodeIdleEndedV1 { EndedAt = T0.AddMinutes(20) }, NodeId, Host, T0.AddMinutes(20));
+        var ended = System.Text.Json.JsonSerializer.Serialize(Node());
+        Send(new NodeIdleEndedV1 { EndedAt = T0.AddMinutes(20) }, NodeId, Host, T0.AddMinutes(20));
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(Node()), Is.EqualTo(ended));
+        Assert.That(Node().IdleSince, Is.Null);
+        Assert.That(Told("NodeChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()).Where(e => e.StartsWith("NodeIdle")),
+            Is.EqualTo(new[] { "NodeIdled", "NodeIdled", "NodeIdleEnded", "NodeIdleEnded" }),
+            "offered again as every node fold is: the change stream tells only what is past its own checkpoint (ChangeQueue)");
+    }
+
     [Test]
     public void A_lifecycle_fact_about_a_node_never_declared_is_logged_as_a_gap()
     {
