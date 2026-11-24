@@ -153,6 +153,7 @@ public class PlatformTests
         Send(new ObjectStoredV1 { Key = "data/train.txt", Bytes = 10, Upload = "u-1", StoredAt = T0.AddMinutes(2) }, Tenant, at: T0.AddMinutes(2));
         Send(new FeedbackSubmittedV2 { FeedbackId = "f-1", Message = "hello" }, Tenant, at: T0.AddMinutes(3));
         Send(new Contracts.Events.Market.NodeRegisteredV1 { TenantId = Tenant, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0.AddMinutes(4) }, node, Tenant, T0.AddMinutes(4));
+        Send(new CashGrantedV1 { GrantId = "g-1", Amount = 5_000_000, Reason = "welcome", At = T0.AddMinutes(5) }, Tenant, at: T0.AddMinutes(5));
         Send(new TenantSettingSetV1 { Name = "nodes.upgrades", Value = "automatic", SetAt = T0.AddMinutes(1) }, other, other, T0.AddMinutes(1));
         Send(new ObjectStoredV1 { Key = "data/theirs.txt", Bytes = 10, Upload = "u-2", StoredAt = T0.AddMinutes(2) }, other, other, T0.AddMinutes(2));
 
@@ -163,15 +164,15 @@ public class PlatformTests
 
         Send(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, at: T0.AddDays(1));
 
-        Assert.That(KindsOf(Tenant), Is.EquivalentTo(new[] { DocTypes.Account, DocTypes.Node, DocTypes.Feedback, DocTypes.SupportThread }),
-            "its settings and stored objects are gone; the account stays, closed, for the gates, the node is the market's to end, and its conversation with support stays, closed, for the administrators");
+        Assert.That(KindsOf(Tenant), Is.EquivalentTo(new[] { DocTypes.Account, DocTypes.Node, DocTypes.Feedback, DocTypes.SupportThread, DocTypes.Cash, DocTypes.CashFact }),
+            "its settings and stored objects are gone; the account stays, closed, for the gates, the node is the market's to end, its conversation with support stays, closed, for the administrators, and its cash stays for the facts that still move it");
         Assert.That((Doc(Tenant).ClosedAt, Doc(Tenant).ClosedReason), Is.EqualTo(((DateTime?)T0.AddDays(1), (string?)"moving on")));
         Assert.That(KindsOf(other), Is.EqualTo(theirs), "another account's documents are untouched");
         Assert.That(Told("AccountChanged").Count(t => t.TenantId == Tenant) - toldBefore, Is.EqualTo(1), "the account's own change is the one telling of the close");
 
         var after = _store.Docs.Count;
         Send(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, at: T0.AddDays(1));
-        Assert.That((_store.Docs.Count, KindsOf(Tenant).Count()), Is.EqualTo((after, 4)), "a redelivery finds nothing left to remove");
+        Assert.That((_store.Docs.Count, KindsOf(Tenant).Count()), Is.EqualTo((after, 6)), "a redelivery finds nothing left to remove");
     }
 
     [Test]

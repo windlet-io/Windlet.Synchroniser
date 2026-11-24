@@ -458,14 +458,14 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     /// A closed person's account leaves nothing in the read model but its own closed document (spec#176): every other document of its
     /// partition goes, but those other streams' facts end (<see cref="PlatformDocumentRepo.KeptOnClose"/>). Silent: the account's own
     /// AccountChanged, told by the fold that calls this, is the one telling of the close, and a closed account has no page open to re-read.
-    /// A read at its cap leaves the rest for the event's next delivery or a replay, said in the log, never a second read of its own removals.
+    /// A read at its cap leaves the rest for the next start's replay, said in the log, never a second read of its own removals.
     /// </summary>
     private void RemoveWhatItLeft(string account)
     {
         var left = _dataReader.LeftBy(account);
         foreach (var doc in left) Indexer.Remove(doc.Id, account);
         if (left.Count >= PlatformDocumentRepo.MaxClosedRead)
-            Logger.LogWarning("Platform: the closed account {Account} left more than {Cap} documents; the rest go on the event's next delivery or a replay", account, PlatformDocumentRepo.MaxClosedRead);
+            Logger.LogWarning("Platform: the closed account {Account} left more than {Cap} documents; the rest go on the next start's replay", account, PlatformDocumentRepo.MaxClosedRead);
     }
 
     private AccountEvent? CloseThread(string account, DateTime closedAt)

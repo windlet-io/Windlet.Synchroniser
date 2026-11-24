@@ -24,10 +24,12 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
 
     /// <summary>
     /// The documents a close leaves alone: the account, closed; what other streams' own facts end (the Market's orders and nodes, a
-    /// workspace's Membership); and its conversation with support, which the close stamps closed and the administrators still read.
+    /// workspace's Membership); its conversation with support, which the close stamps closed and the administrators still read; and its
+    /// cash and its facts, since money still moves after a close (a last run is drawn, a payment refunded) and each fact folds onto them.
     /// </summary>
     public static bool KeptOnClose(string? docType) =>
-        docType is DocTypes.Account or DocTypes.Order or DocTypes.Node or DocTypes.Membership or DocTypes.SupportThread or DocTypes.Feedback or DocTypes.SupportReply;
+        docType is DocTypes.Account or DocTypes.Order or DocTypes.Node or DocTypes.Membership or DocTypes.SupportThread or DocTypes.Feedback or DocTypes.SupportReply
+            or DocTypes.Cash or DocTypes.CashFact;
 
     /// <summary>
     /// The platform's partition holds the registrations, whose id is a device code that redeems a key until it is claimed: a log
@@ -81,7 +83,9 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
                 m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Membership)),
                 m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.SupportThread)),
                 m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Feedback)),
-                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.SupportReply)))),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.SupportReply)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Cash)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.CashFact)))),
             d => !KeptOnClose(d.DocType),
             MaxClosedRead);
 
