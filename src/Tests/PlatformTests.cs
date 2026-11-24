@@ -143,6 +143,53 @@ public class PlatformTests
     }
 
     [Test]
+    public void Closing_a_persons_account_removes_what_it_left_in_the_read_model_and_keeps_it_closed()
+    {
+        const string other = "7f313501-d05b-4b12-b369-8b5f2045ab1d";
+        const string node = "3dc9fe21-8192-5ec7-8c4d-93f91caf2156";
+        Onboard();
+        Onboard(other, "other@company.com");
+        Send(new TenantSettingSetV1 { Name = "nodes.upgrades", Value = "automatic", SetAt = T0.AddMinutes(1) }, Tenant, at: T0.AddMinutes(1));
+        Send(new ObjectStoredV1 { Key = "data/train.txt", Bytes = 10, Upload = "u-1", StoredAt = T0.AddMinutes(2) }, Tenant, at: T0.AddMinutes(2));
+        Send(new FeedbackSubmittedV2 { FeedbackId = "f-1", Message = "hello" }, Tenant, at: T0.AddMinutes(3));
+        Send(new Contracts.Events.Market.NodeRegisteredV1 { TenantId = Tenant, Name = "lab-a", KeyHash = new string('a', 64), RegisteredAt = T0.AddMinutes(4) }, node, Tenant, T0.AddMinutes(4));
+        Send(new TenantSettingSetV1 { Name = "nodes.upgrades", Value = "automatic", SetAt = T0.AddMinutes(1) }, other, other, T0.AddMinutes(1));
+        Send(new ObjectStoredV1 { Key = "data/theirs.txt", Bytes = 10, Upload = "u-2", StoredAt = T0.AddMinutes(2) }, other, other, T0.AddMinutes(2));
+
+        IEnumerable<string?> KindsOf(string account) => _store.Docs.Where(kv => kv.Key.StartsWith(account + "|")).Select(kv => kv.Value.DocType).Order();
+        Assert.That(KindsOf(Tenant), Is.SupersetOf(new[] { DocTypes.Account, DocTypes.TenantSetting, DocTypes.StorageObject, DocTypes.Feedback, DocTypes.Node }));
+        var theirs = KindsOf(other).ToList();
+        var toldBefore = Told("AccountChanged").Count(t => t.TenantId == Tenant);
+
+        Send(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, at: T0.AddDays(1));
+
+        Assert.That(KindsOf(Tenant), Is.EquivalentTo(new[] { DocTypes.Account, DocTypes.Node, DocTypes.Feedback, DocTypes.SupportThread }),
+            "its settings and stored objects are gone; the account stays, closed, for the gates, the node is the market's to end, and its conversation with support stays, closed, for the administrators");
+        Assert.That((Doc(Tenant).ClosedAt, Doc(Tenant).ClosedReason), Is.EqualTo(((DateTime?)T0.AddDays(1), (string?)"moving on")));
+        Assert.That(KindsOf(other), Is.EqualTo(theirs), "another account's documents are untouched");
+        Assert.That(Told("AccountChanged").Count(t => t.TenantId == Tenant) - toldBefore, Is.EqualTo(1), "the account's own change is the one telling of the close");
+
+        var after = _store.Docs.Count;
+        Send(new AccountClosedV1 { Reason = "moving on", ClosedAt = T0.AddDays(1) }, Tenant, at: T0.AddDays(1));
+        Assert.That((_store.Docs.Count, KindsOf(Tenant).Count()), Is.EqualTo((after, 4)), "a redelivery finds nothing left to remove");
+    }
+
+    [Test]
+    public void Closing_a_workspaces_account_leaves_what_its_own_close_reads_and_removes()
+    {
+        Onboard();
+        Send(new WorkspaceOnboardedV1 { Name = "Acme", OwnerId = Tenant, CreatedAt = T0 }, Workspace, Workspace, T0);
+        Send(new TenantSettingSetV1 { Name = "nodes.upgrades", Value = "automatic", SetAt = T0.AddMinutes(1) }, Workspace, Workspace, T0.AddMinutes(1));
+        var before = _store.Docs.Where(kv => kv.Key.StartsWith(Workspace + "|")).Select(kv => kv.Value.DocType).Order().ToList();
+
+        Send(new AccountClosedV1 { Reason = "workspace closed", ClosedAt = T0.AddDays(1) }, Workspace, Workspace, T0.AddDays(1));
+
+        Assert.That(_store.Docs.Where(kv => kv.Key.StartsWith(Workspace + "|")).Select(kv => kv.Value.DocType).Order(), Is.EqualTo(before),
+            "its people and invitations are WorkspaceClosedV1's to read, tell and remove: the account's own close removes nothing of them");
+        Assert.That(Doc(Workspace, Workspace).ClosedAt, Is.EqualTo(T0.AddDays(1)));
+    }
+
+    [Test]
     public void A_fact_about_an_account_never_onboarded_is_a_gap_never_a_document()
     {
         Send(new ApiKeyGeneratedV1 { Hash = new string('a', 64) }, Tenant);

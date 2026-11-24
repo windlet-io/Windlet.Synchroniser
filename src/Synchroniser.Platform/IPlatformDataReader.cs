@@ -12,6 +12,13 @@ public interface IPlatformDataReader : IMultiTenantDataReader<PlatformDoc>
     /// <summary>A workspace's invitations still pending, the write buffer first.</summary>
     IReadOnlyList<PlatformDoc> PendingInvitationsOf(string workspaceId);
 
+    /// <summary>
+    /// What a closed account leaves in its partition for the close to remove (spec#176), the write buffer first: every document there but
+    /// the Account itself, which stays closed for the gates to read, those other streams' facts end (the Market's orders and nodes, a
+    /// workspace's Membership) and its conversation with support, which the close stamps closed. At most <see cref="PlatformDocumentRepo.MaxClosedRead"/> in one read.
+    /// </summary>
+    IReadOnlyList<PlatformDoc> LeftBy(string account);
+
     /// <summary>The answers of this account still waiting for their email.</summary>
     IReadOnlyList<PlatformDoc> PendingRepliesOf(string account);
 

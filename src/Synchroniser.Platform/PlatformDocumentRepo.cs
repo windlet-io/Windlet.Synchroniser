@@ -19,6 +19,16 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// <summary>More than a workspace's bounds (50 people, 50 waiting, and the expired not yet closed): a close reads all of them.</summary>
     private const int MaxPeopleRead = 5000;
 
+    /// <summary>What one close reads of an account's partition to remove: as many as one search of this index gives (its result window).</summary>
+    public const int MaxClosedRead = 10000;
+
+    /// <summary>
+    /// The documents a close leaves alone: the account, closed; what other streams' own facts end (the Market's orders and nodes, a
+    /// workspace's Membership); and its conversation with support, which the close stamps closed and the administrators still read.
+    /// </summary>
+    public static bool KeptOnClose(string? docType) =>
+        docType is DocTypes.Account or DocTypes.Order or DocTypes.Node or DocTypes.Membership or DocTypes.SupportThread or DocTypes.Feedback or DocTypes.SupportReply;
+
     /// <summary>
     /// The platform's partition holds the registrations, whose id is a device code that redeems a key until it is claimed: a log
     /// line or an exception names a digest of any document there, never its id.
@@ -61,6 +71,19 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
                 m => m.Term(t => t.Field("status.keyword").Value("pending")))),
             d => d.DocType == DocTypes.Invitation && d.WorkspaceId == workspaceId && d.Status == "pending",
             MaxPeopleRead);
+
+    public IReadOnlyList<PlatformDoc> LeftBy(string account) =>
+        Find(account,
+            q => q.Bool(b => b.MustNot(
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Account)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Order)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Node)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Membership)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.SupportThread)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.Feedback)),
+                m => m.Term(t => t.Field("docType.keyword").Value(DocTypes.SupportReply)))),
+            d => !KeptOnClose(d.DocType),
+            MaxClosedRead);
 
     public IReadOnlyList<PlatformDoc> PendingRepliesOf(string account) =>
         Find(account,

@@ -101,7 +101,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 else SetApiKeys(doc, ApiKeys(doc).Where(k => k.Id != e.KeyId).ToList());
             }, (e, ctx) => At(e.RevokedAt, ctx)) },
         // Closed for good: its keys go with it, and the gate's read of the account says so at once. Its inbox thread's end is told
-        // in the same append as the account's change.
+        // in the same append as the account's change. A person's account then leaves nothing else in the read model (spec#176): what
+        // its partition held goes, the closed Account staying for the gates. A workspace's keeps what WorkspaceClosedV1 reads and removes.
         { nameof(AccountClosedV1), (d, m) =>
             {
                 AccountEvent[] closed = [];
@@ -113,6 +114,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                     SetApiKeys(doc, []);
                     Indexer.Remove(ModelKeyId(OpenAi), doc.Id);
                     closed = CloseThread(AccountOf(ctx), doc.ClosedAt.Value) is { } thread ? [thread] : [];
+                    if (doc.Kind != WorkspaceKind) RemoveWhatItLeft(doc.Id);
                 }, (e, ctx) => At(e.ClosedAt, ctx), () => closed);
             } },
         { nameof(ObjectStoredV1), HandleObjectStoredV1 },
@@ -452,6 +454,20 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     /// An account closed leaves the inbox: it takes no more messages, so nobody can answer whoever waits there. What the
     /// administrators are told, when the thread was listed, for the caller's one append; null when nothing is.
     /// </summary>
+    /// <summary>
+    /// A closed person's account leaves nothing in the read model but its own closed document (spec#176): every other document of its
+    /// partition goes, but those other streams' facts end (<see cref="PlatformDocumentRepo.KeptOnClose"/>). Silent: the account's own
+    /// AccountChanged, told by the fold that calls this, is the one telling of the close, and a closed account has no page open to re-read.
+    /// A read at its cap leaves the rest for the event's next delivery or a replay, said in the log, never a second read of its own removals.
+    /// </summary>
+    private void RemoveWhatItLeft(string account)
+    {
+        var left = _dataReader.LeftBy(account);
+        foreach (var doc in left) Indexer.Remove(doc.Id, account);
+        if (left.Count >= PlatformDocumentRepo.MaxClosedRead)
+            Logger.LogWarning("Platform: the closed account {Account} left more than {Cap} documents; the rest go on the event's next delivery or a replay", account, PlatformDocumentRepo.MaxClosedRead);
+    }
+
     private AccountEvent? CloseThread(string account, DateTime closedAt)
     {
         if (!_dataReader.TryGet(SupportThreadId, account, out var thread) || thread.DocType != DocTypes.SupportThread) return null;
