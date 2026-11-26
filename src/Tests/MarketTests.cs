@@ -504,6 +504,22 @@ public class MarketTests
     }
 
     [Test]
+    public void A_node_keeps_the_person_who_first_sent_onboard_node_and_none_for_an_administrators()
+    {
+        void Onboard(string node, string by, string kind, char hash, DateTime at)
+        {
+            var evt = new NodeOnboardingStartedV1 { TenantId = Host, Name = node, TokenHash = new string(hash, 64), ExpiresAt = at.AddHours(1), StartedAt = at };
+            var (data, meta) = Events.Of(evt, $"{Host}/{node}", Host, at, new Dictionary<string, string> { ["sender-id"] = by, ["sender-kind"] = kind });
+            _sut.ProcessEventAppeared(evt.GetType().Name, data, meta);
+        }
+        Onboard("lab-b", "maria", "agent", 'c', T0);
+        Onboard("lab-b", "luca", "person", 'd', T0.AddMinutes(1));
+        Assert.That((_store[$"{Host}/lab-b", Host].BroughtOnBy, _store[$"{Host}/lab-b", Host].TokenHash), Is.EqualTo(((string?)"maria", (string?)new string('d', 64))), "spec#360: the first sender holds it");
+        Onboard("lab-c", "admin-1", "admin", 'e', T0);
+        Assert.That(_store[$"{Host}/lab-c", Host].BroughtOnBy, Is.Null);
+    }
+
+    [Test]
     public void A_node_of_the_fleet_is_folded_onboarding_with_its_tokens_hash_then_keyed_opened_closed_and_retired()
     {
         Send(new NodeOnboardingStartedV1 { TenantId = Host, Name = "lab-a", TokenHash = new string('c', 64), ExpiresAt = T0.AddHours(1), StartedAt = T0 }, NodeId, Host);

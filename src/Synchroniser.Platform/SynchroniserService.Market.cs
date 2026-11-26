@@ -742,6 +742,7 @@ public partial class SynchroniserService
                 return;
             }
             held.TokenHash = e.TokenHash; held.ExpiresAt = e.ExpiresAt; held.Applies = at;
+            held.BroughtOnBy ??= PersonOf(ctx);
             Indexer.Index(held, account);
             TellNode(held, nameof(Market.NodeOnboardingStartedV1), [NodeChangedOn(held, nameof(Market.NodeOnboardingStartedV1)), .. AdminStatus(held, NodeStatuses.Onboarding, at)]);
             return;
@@ -749,11 +750,15 @@ public partial class SynchroniserService
         var doc = new PlatformDoc
         {
             Id = ctx.CorrelationId, DocType = DocTypes.Node, CorrelationId = ctx.CorrelationId, TenantId = account, Applies = at, CreatedAt = at,
-            Name = e.Name, State = NodeStates.Registered, Status = NodeStatuses.Onboarding, TokenHash = e.TokenHash, ExpiresAt = e.ExpiresAt, RegisteredAt = at
+            Name = e.Name, State = NodeStates.Registered, Status = NodeStatuses.Onboarding, TokenHash = e.TokenHash, ExpiresAt = e.ExpiresAt, RegisteredAt = at,
+            BroughtOnBy = PersonOf(ctx)
         };
         Indexer.Index(doc, account);
         TellNode(doc, nameof(Market.NodeOnboardingStartedV1), [NodeChangedOn(doc, nameof(Market.NodeOnboardingStartedV1)), .. AdminStatus(doc, NodeStatuses.Onboarding, at)]);
     }
+
+    /// <summary>The person a command came from, their session's or their agent's (sender-kind person or agent); null for an administrator's, a node's or the platform's.</summary>
+    private static string? PersonOf(EventContext ctx) => ctx.SenderKind is "person" or "agent" && !string.IsNullOrWhiteSpace(ctx.SenderId) ? ctx.SenderId : null;
 
     private void HandleNodeOnboardedV1(JsonElement data, JsonElement metadata) =>
         FoldNode<Market.NodeOnboardedV1>(data, metadata, (doc, e, ctx) =>

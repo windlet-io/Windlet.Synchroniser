@@ -356,6 +356,9 @@ public class PlatformDoc : IPartitionedDocument
     // account has none until it is closed or retired. ExpiresAt is its onboarding token's while it is onboarding.
     /// <summary>The onboarding token's hash, while the node is onboarding: never the token.</summary>
     public string? TokenHash { get; set; }
+    /// <summary>The person whose session or agent sent onboard-node first (its sender-id, spec#360): a workspace's member manages the nodes they brought on.
+    /// Null for a node registered by its operator, brought on by an administrator, or onboarded before it was kept.</summary>
+    public string? BroughtOnBy { get; set; }
     public DateTime? OnboardedAt { get; set; }
     public DateTime? RetiredAt { get; set; }
     /// <summary>Since when the node has been open with nothing to run (NodeIdledV1, spec#333); null once that ended, or it was
