@@ -102,9 +102,9 @@ public class CatchUpFoldTests(Store store)
                 NullLogger.Instance);
         }
 
-        public void Send(object evt, string correlationId, string? tenant, DateTime at)
+        public void Send(object evt, string correlationId, string? tenant, DateTime at, Dictionary<string, string>? sender = null)
         {
-            var (data, metadata) = Events.Of(evt, correlationId, tenant, at);
+            var (data, metadata) = sender is null ? Events.Of(evt, correlationId, tenant, at) : Events.Of(evt, correlationId, tenant, at, sender);
             Service.ProcessEventAppeared(evt.GetType().Name, data, metadata);
         }
 
@@ -645,6 +645,40 @@ public class CatchUpFoldTests(Store store)
                 var stored = Stored(node, fleet);
                 Assert.That((stored?.Status, stored?.TokenHash, stored?.KeyHash), Is.EqualTo(((string?)"retired", (string?)null, (string?)null)),
                     $"after {evt.GetType().Name} the index reads a spent token or a retired key as live");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Snapshot(), Is.EquivalentTo(before), "at the head the read model is the one the last start left");
+    }
+
+    [Test]
+    public void A_start_that_replays_a_nodes_onboarding_keeps_the_person_who_first_sent_it_as_who_brought_it_on()
+    {
+        const string node = "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d";
+        var by = (string person, string kind) => new Dictionary<string, string> { ["sender-id"] = person, ["sender-kind"] = kind };
+        var history = new (object Evt, DateTime At, Dictionary<string, string>? Sender)[]
+        {
+            (new Contracts.Events.Market.NodeOnboardingStartedV1 { TenantId = Other, Name = "lab-b", TokenHash = new string('a', 64), ExpiresAt = T0.AddHours(1), StartedAt = T0 }, T0, by("maria", "agent")),
+            (new Contracts.Events.Market.NodeOnboardingStartedV1 { TenantId = Other, Name = "lab-b", TokenHash = new string('b', 64), ExpiresAt = T0.AddHours(2), StartedAt = T0.AddMinutes(1) }, T0.AddMinutes(1), by("luca", "person")),
+            (new Contracts.Events.Market.NodeOnboardedV1 { KeyHash = new string('c', 64), OnboardedAt = T0.AddMinutes(2) }, T0.AddMinutes(2), null),
+            (new Contracts.Events.Market.NodeOpenedV1 { OpenedAt = T0.AddMinutes(3) }, T0.AddMinutes(3), null),
+        };
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at, sender) in history)
+                previous.Send(evt, node, Other, at, sender);
+        var before = Snapshot();
+        Assert.That(Stored(node, Other)?.BroughtOnBy, Is.EqualTo("maria"), "spec#360: the first sender holds it");
+
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, at, sender) in history)
+            {
+                again.Send(evt, node, Other, at, sender);
+                again.Repo.FlushAllTenants();
+                Assert.That(Stored(node, Other)?.BroughtOnBy, Is.EqualTo("maria"), $"after {evt.GetType().Name} a replay hands the node to a later sender");
             }
         });
 
