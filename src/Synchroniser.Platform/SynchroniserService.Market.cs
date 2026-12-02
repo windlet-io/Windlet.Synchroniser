@@ -484,11 +484,16 @@ public partial class SynchroniserService
         _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.InputsResolvedV1)), .. TellOrder(doc, nameof(Market.InputsResolvedV1))]);
     }
 
-    private void HandleOutputsStoredV1(JsonElement data, JsonElement metadata) =>
-        FoldOrder<Market.OutputsStoredV1>(data, metadata, (doc, e, ctx) =>
+    private void HandleOutputsStoredV1(JsonElement data, JsonElement metadata) => FoldOutputsStored<Market.OutputsStoredV1>(data, metadata, _ => null);
+
+    private void HandleOutputsStoredV2(JsonElement data, JsonElement metadata) => FoldOutputsStored<Market.OutputsStoredV2>(data, metadata, e => e.Archive);
+
+    private void FoldOutputsStored<TEvent>(JsonElement data, JsonElement metadata, Func<TEvent, string?> archive) where TEvent : Market.OutputsStoredV1 =>
+        FoldOrder<TEvent>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.StoredAt, ctx);
             doc.OutputState = OutputStates.Stored;
+            doc.OutputArchive = archive(e);
             doc.OutputBytes = e.Bytes;
             doc.OutputFileCount = e.FileCount;
             doc.OutputFilesJson = Flat.Json(e.Files ?? []);
@@ -503,17 +508,22 @@ public partial class SynchroniserService
             }, at);
         }, toNode: false);
 
-    private void HandleOutputListedV1(JsonElement data, JsonElement metadata)
+    private void HandleOutputListedV1(JsonElement data, JsonElement metadata) => FoldOutputListed<Market.OutputListedV1>(data, metadata);
+
+    private void HandleOutputListedV2(JsonElement data, JsonElement metadata) => FoldOutputListed<Market.OutputListedV2>(data, metadata);
+
+    private void FoldOutputListed<TEvent>(JsonElement data, JsonElement metadata) where TEvent : Market.OutputListedV1
     {
         var ctx = EventContext.From(metadata);
         var account = AccountOf(ctx);
-        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.OutputListedV1), out var doc)) return;
-        var e = data.ToEvent<Market.OutputListedV1>();
+        var name = typeof(TEvent).Name;
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, name, out var doc)) return;
+        var e = data.ToEvent<TEvent>();
         var held = Flat.Parse<List<Market.OutputFile>>(doc.OutputFilesJson) ?? [];
         doc.OutputFilesJson = Flat.Json(held.Take(e.From).Concat(e.Files ?? []).ToList());
         doc.Applies = At(e.ListedAt, ctx);
         Indexer.Index(doc, account);
-        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OutputListedV1)), .. TellOrder(doc, nameof(Market.OutputListedV1))]);
+        _changes.Append(Recorded, [OrderChangedOn(doc, name), .. TellOrder(doc, name)]);
     }
 
     private void HandleOutputFailedV1(JsonElement data, JsonElement metadata) =>

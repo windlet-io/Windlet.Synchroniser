@@ -330,6 +330,8 @@ public class OutputFile
 {
     public string Path { get; set; } = string.Empty;
     public long Bytes { get; set; }
+    /// <summary>Where its bytes begin in a plain output.tar (spec#389), so a byte range reads it alone; null in an output.tar.gz.</summary>
+    public long? Offset { get; set; }
 }
 
 /// <summary>The objects the order's inputs expanded to, fixed at ingest.</summary>
@@ -356,6 +358,17 @@ public class OutputListedV1
     public int From { get; set; }
     public List<OutputFile>? Files { get; set; }
     public DateTime ListedAt { get; set; }
+}
+
+/// <summary>The order's output archive is stored under its name, output.tar or output.tar.gz, its files with where each begins in an output.tar (spec#389).</summary>
+public class OutputsStoredV2 : OutputsStoredV1
+{
+    public string Archive { get; set; } = string.Empty;
+}
+
+/// <summary>Further files of an output stored as OutputsStoredV2, with where each begins.</summary>
+public class OutputListedV2 : OutputListedV1
+{
 }
 
 public class OutputFailedV1

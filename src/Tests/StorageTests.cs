@@ -307,6 +307,29 @@ public class StorageTests
     }
 
     [Test]
+    public void An_output_stored_as_a_plain_tar_keeps_its_name_and_where_each_file_begins()
+    {
+        Run();
+        Send(new OutputsStoredV2 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1, Offset = 512 }], FileCount = 2, Seconds = 12, StoredAt = T0.AddSeconds(30), Archive = "output.tar" }, OrderId, Orderer, T0.AddSeconds(30));
+        Send(new OutputListedV2 { From = 1, Files = [new OutputFile { Path = "b", Bytes = 2, Offset = 1536 }], ListedAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((Order.OutputState, Order.OutputArchive, Order.OutputBytes), Is.EqualTo(("stored", "output.tar", (long?)4096)));
+            Assert.That(JsonNode.Parse(Order.OutputFilesJson!)!.AsArray().Select(f => (f!["Path"]!.GetValue<string>(), f["Offset"]!.GetValue<long>())), Is.EqualTo(new[] { ("a", 512L), ("b", 1536L) }));
+            Assert.That(Told("OrderChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OutputListed"));
+        });
+    }
+
+    [Test]
+    public void An_output_stored_before_its_name_was_told_has_none()
+    {
+        Run();
+        Send(new OutputsStoredV1 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1 }], FileCount = 1, Seconds = 12, StoredAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Assert.That((Order.OutputState, Order.OutputArchive), Is.EqualTo(("stored", (string?)null)));
+    }
+
+    [Test]
     public void An_output_that_failed_or_was_forgotten_says_so_and_a_run_that_never_started_has_none()
     {
         Run("JobStopped");

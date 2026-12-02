@@ -210,6 +210,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.InputsResolvedV1), HandleInputsResolvedV1 },
         { nameof(Market.OutputsStoredV1), HandleOutputsStoredV1 },
         { nameof(Market.OutputListedV1), HandleOutputListedV1 },
+        { nameof(Market.OutputsStoredV2), HandleOutputsStoredV2 },
+        { nameof(Market.OutputListedV2), HandleOutputListedV2 },
         { nameof(Market.OutputFailedV1), HandleOutputFailedV1 },
         { nameof(Market.OutputForgottenV1), HandleOutputForgottenV1 },
         { nameof(Market.JobStoppingV1), HandleJobStoppingV1 },
