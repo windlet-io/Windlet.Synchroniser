@@ -545,6 +545,29 @@ public partial class SynchroniserService
             return ("OutputForgotten", new JsonObject { ["order"] = doc.Id }, at);
         }, toNode: false);
 
+    /// <summary>The order's own value of how long its output is kept: an order with no fact of its own, told as OrderChanged, and as StorageChanged, since get-storage lists the outputs.</summary>
+    private void HandleOutputKeepSetV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.OutputKeepSetV1), out var doc)) return;
+        var e = data.ToEvent<Market.OutputKeepSetV1>();
+        (doc.KeepDays, doc.KeepUntil, doc.Applies) = (e.Days, e.Until, At(e.SetAt, ctx));
+        Indexer.Index(doc, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OutputKeepSetV1)), StorageChangedOn(account, nameof(Market.OutputKeepSetV1), doc.Applies), .. TellOrder(doc, nameof(Market.OutputKeepSetV1))]);
+    }
+
+    private void HandleOutputExpiredV1(JsonElement data, JsonElement metadata) =>
+        FoldOrder<Market.OutputExpiredV1>(data, metadata, (doc, e, ctx) =>
+        {
+            var at = At(e.ExpiredAt, ctx);
+            doc.OutputState = OutputStates.Forgotten;
+            doc.OutputReason = e.Reason;
+            doc.OutputAt = at;
+            return ("OutputExpired", new JsonObject { ["order"] = doc.Id, ["reason"] = e.Reason }, at);
+        }, toNode: false);
+
     private static long? Number(JsonObject? o, string name) => o?[name] is JsonValue v && v.TryGetValue<long>(out var n) ? n : null;
 
     private static void End(PlatformDoc doc, string outcome, string? reason, DateTime at)

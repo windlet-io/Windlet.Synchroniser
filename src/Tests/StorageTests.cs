@@ -348,6 +348,21 @@ public class StorageTests
     }
 
     [Test]
+    public void An_outputs_own_keep_is_on_the_order_and_an_expired_output_reads_forgotten_with_its_reason()
+    {
+        Run();
+        Send(new OutputKeepSetV1 { Days = 7, SetAt = T0.AddSeconds(25) }, OrderId, Orderer, T0.AddSeconds(25));
+        Assert.That((Order.KeepDays, Order.KeepUntil), Is.EqualTo(((int?)7, (DateTime?)null)));
+        Assert.That(Told("OrderChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OutputKeepSet"));
+        Assert.That(Told("StorageChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OutputKeepSet"));
+
+        Send(new OutputsStoredV1 { Bytes = 4096, Files = [], Seconds = 12, StoredAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        Send(new OutputExpiredV1 { Reason = "it expired after 7 days, as its order asked", ExpiredAt = T0.AddDays(7) }, OrderId, Orderer, T0.AddDays(7));
+        Assert.That((Order.OutputState, Order.OutputReason, Order.OutputAt), Is.EqualTo(("forgotten", "it expired after 7 days, as its order asked", (DateTime?)T0.AddDays(7))));
+        Assert.That(Told("OutputExpired").Single().Envelope["data"]!["reason"]!.GetValue<string>(), Is.EqualTo("it expired after 7 days, as its order asked"));
+    }
+
+    [Test]
     public void A_stop_the_market_ended_after_the_start_leaves_an_output_pending()
     {
         Queue();
@@ -373,5 +388,22 @@ public class StorageTests
         Assert.That(told.Select(t => (t.TenantId, t.Envelope["correlationid"]!.GetValue<string>(), t.Envelope["data"]!["event"]!.GetValue<string>())),
             Is.EqualTo(new[] { (Orderer, Orderer, "ObjectStored"), (Orderer, Orderer, "ObjectStored"), (Orderer, Orderer, "ObjectDeleted") }), "the agent re-reads get-storage");
         Assert.That(told.Select(t => t.Envelope.ToJsonString()), Is.All.Not.Contain("data/a.csv"), "never the object's key");
+    }
+
+    [Test]
+    public void An_objects_own_keep_is_on_its_document_and_one_stored_again_starts_with_none()
+    {
+        Send(new ObjectStoredV1 { Key = "data/a.csv", Bytes = 10, Upload = "up1", StoredAt = T0 }, Orderer, Orderer);
+        Send(new ObjectKeepSetV1 { Key = "data/a.csv", Until = T0.AddDays(30), SetAt = T0.AddSeconds(1) }, Orderer, Orderer, T0.AddSeconds(1));
+        var doc = _store[IdOf("data/a.csv"), Orderer];
+        Assert.That((doc.KeepDays, doc.KeepUntil), Is.EqualTo(((int?)null, (DateTime?)T0.AddDays(30))));
+        Assert.That(Told("StorageChanged").Last().Envelope["data"]!["event"]!.GetValue<string>(), Is.EqualTo("ObjectKeepSet"));
+
+        Send(new ObjectStoredV1 { Key = "data/a.csv", Bytes = 20, ReplacedBytes = 10, Upload = "up2", StoredAt = T0.AddSeconds(2) }, Orderer, Orderer, T0.AddSeconds(2));
+        doc = _store[IdOf("data/a.csv"), Orderer];
+        Assert.That((doc.KeepDays, doc.KeepUntil), Is.EqualTo(((int?)null, (DateTime?)null)));
+
+        Send(new ObjectKeepSetV1 { Key = "data/none.csv", Days = 3, SetAt = T0.AddSeconds(3) }, Orderer, Orderer, T0.AddSeconds(3));
+        Assert.That(_store.OfType(DocTypes.StorageObject).ToList(), Has.Count.EqualTo(1), "never a document for an object it never stored");
     }
 }

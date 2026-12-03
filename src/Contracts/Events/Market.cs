@@ -381,3 +381,18 @@ public class OutputForgottenV1
 {
     public DateTime ForgottenAt { get; set; }
 }
+
+/// <summary>The order's own value of how long its output and what it lands are kept (spec#390): Days from the store (0 until deleted) or Until a moment; neither gives it back to the account's.</summary>
+public class OutputKeepSetV1
+{
+    public int? Days { get; set; }
+    public DateTime? Until { get; set; }
+    public DateTime SetAt { get; set; }
+}
+
+/// <summary>The platform deleted the stored output once it was kept as long as it was to be (spec#390): forgotten, with the reason.</summary>
+public class OutputExpiredV1
+{
+    public string Reason { get; set; } = string.Empty;
+    public DateTime ExpiredAt { get; set; }
+}

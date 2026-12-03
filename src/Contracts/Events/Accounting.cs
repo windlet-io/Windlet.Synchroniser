@@ -405,6 +405,15 @@ public class ObjectStoredV1
     public DateTime StoredAt { get; set; }
 }
 
+/// <summary>One object's own value of how long it is kept (spec#390): Days from its store (0 until deleted) or Until a moment; neither gives it back to the account's.</summary>
+public class ObjectKeepSetV1
+{
+    public string Key { get; set; } = string.Empty;
+    public int? Days { get; set; }
+    public DateTime? Until { get; set; }
+    public DateTime SetAt { get; set; }
+}
+
 public class ObjectDeletedV1
 {
     public string Key { get; set; } = string.Empty;

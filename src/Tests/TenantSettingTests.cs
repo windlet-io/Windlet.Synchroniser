@@ -91,13 +91,14 @@ public class TenantSettingTests
         Assert.That(_store[SynchroniserService.TenantSettingId("registry.quota_bytes"), Tenant].SettingValue, Is.EqualTo("107374182400"));
     }
 
-    [Test]
-    public void An_accounts_own_registry_quota_is_told_whoever_sent_it()
+    [TestCase("registry.quota_bytes")]
+    [TestCase("storage.keep_days")]
+    public void An_accounts_own_value_is_told_whoever_sent_it(string name)
     {
         var changes = new FakeChangeStream();
         var sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, changes);
         sut.StartLiveProcessing();
-        var (data, meta) = Events.Of(new TenantSettingSetV1 { Name = "registry.quota_bytes", Value = "default", SetAt = T0 }, Tenant, Tenant, T0,
+        var (data, meta) = Events.Of(new TenantSettingSetV1 { Name = name, Value = "default", SetAt = T0 }, Tenant, Tenant, T0,
             new Dictionary<string, string> { ["sender-id"] = "platform", ["sender-kind"] = "system" });
         sut.ProcessEventAppeared(nameof(TenantSettingSetV1), data, meta);
 

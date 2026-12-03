@@ -345,6 +345,9 @@ public class PlatformDoc : IPartitionedDocument
     public long? ObjectBytes { get; set; }
     public string? ObjectUpload { get; set; }
     public DateTime? StoredAt { get; set; }
+    /// <summary>StorageObject, and an Order's output: its own value of how long it is kept (spec#390), days from when it was stored (0 until deleted) or a moment; neither, the account's or the platform's storage.keep_days, which the edge reads.</summary>
+    public int? KeepDays { get; set; }
+    public DateTime? KeepUntil { get; set; }
     /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>
     public DateTime? StoppingSince { get; set; }
 

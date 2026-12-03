@@ -119,6 +119,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             } },
         { nameof(ObjectStoredV1), HandleObjectStoredV1 },
         { nameof(ObjectDeletedV1), HandleObjectDeletedV1 },
+        { nameof(ObjectKeepSetV1), HandleObjectKeepSetV1 },
         // ── Support: the thread on an account, one document per message ──
         { nameof(FeedbackSubmittedV1), (d, m) =>
             {
@@ -214,6 +215,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.OutputListedV2), HandleOutputListedV2 },
         { nameof(Market.OutputFailedV1), HandleOutputFailedV1 },
         { nameof(Market.OutputForgottenV1), HandleOutputForgottenV1 },
+        { nameof(Market.OutputKeepSetV1), HandleOutputKeepSetV1 },
+        { nameof(Market.OutputExpiredV1), HandleOutputExpiredV1 },
         { nameof(Market.JobStoppingV1), HandleJobStoppingV1 },
         { nameof(Market.NodeFactReportedV1), HandleNodeFactReportedV1 },
         { nameof(Market.JobFailedV1), HandleJobFailedV1 },
@@ -316,6 +319,18 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         var account = AccountOf(ctx);
         Indexer.Remove(ObjectId(e.Key), account);
         TellStorage(account, nameof(ObjectDeletedV1), At(e.DeletedAt, ctx));
+    }
+
+    private void HandleObjectKeepSetV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<ObjectKeepSetV1>();
+        var account = AccountOf(ctx);
+        if (!Load(ObjectId(e.Key), account, DocTypes.StorageObject, nameof(ObjectKeepSetV1), out var doc)) return;
+        var at = At(e.SetAt, ctx);
+        (doc.KeepDays, doc.KeepUntil, doc.Applies) = (e.Days, e.Until, at);
+        Indexer.Index(doc, account);
+        TellStorage(account, nameof(ObjectKeepSetV1), at);
     }
 
     private static string ObjectId(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
@@ -692,7 +707,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     }
 
     /// <summary>The platform settings one account can hold its own value of, which only set-account-setting gives (Windlet.Api's PlatformSettings.AccountOwn).</summary>
-    public static readonly IReadOnlySet<string> AccountOwnSettings = new HashSet<string>(StringComparer.Ordinal) { "registry.quota_bytes" };
+    public static readonly IReadOnlySet<string> AccountOwnSettings = new HashSet<string>(StringComparer.Ordinal) { "registry.quota_bytes", "storage.keep_days" };
 
     // ── helpers ──
 
