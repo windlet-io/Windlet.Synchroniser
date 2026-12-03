@@ -83,7 +83,7 @@ Every fact of the market that a person, an agent or a node reads is appended to 
 `windlet-changes` (24 h, 512 MiB, 16 MiB segments, declared by writer and reader alike), one message per account that
 reads it: body `{tenantId, event}` with the CloudEvent (source `io.windlet.platform`, `correlationid` the order, `time` the
 event's), header `x-stream-filter-value` the account. Windlet.Api reads it filtered to the account and serves the stream
-offset as the event's id. `JobQueued`, `JobPlaced`, `JobStopping`, `JobFailed`, `JobStopped`, `OutputsStored` (`order`, `bytes`, the first 100 `files`, `files_truncated`, `seconds`), `OutputFailed` (`order`, `reason`), `OutputForgotten` (`order`) and `NodeStateChanged` are the
+offset as the event's id. `JobQueued`, `JobPlaced`, `JobStopping`, `JobFailed`, `JobStopped`, `OutputsStored` (`order`, `bytes`, the first 100 `files`, `files_truncated`, `seconds`), `OutputFailed` (`order`, `reason`), `OutputForgotten` (`order`), `OutputExpired` (`order`, `reason`, spec#390) and `NodeStateChanged` are the
 market's; `JobQueued` and `JobPlaced` carry `disk_bytes`, `JobQueued` the `inputs` as named, and the `JobPlaced` of an order that asked for a network its `network` and `sites`, which its node opens to them, and of one that asked for a port its `port`, while `JobListening` (`job`, `order`, `port`, `endpoint`) tells the account and the admin feed, never the node, the address once its job answers (spec#211); a node's own facts are re-told with the order's correlation, verbatim when the node is the account's own, else with the node opaque (source `best-peer`, no `peer`, no `device`). A placement, a stop and the market's end of
 an order are addressed to the node (`windletnode` = its id); when the node is another account's, the ordering account's copy
 is not addressed and a copy kept to the node (`windletaudience: node`) goes on the node's account. A `JobPlaced` carries
@@ -111,7 +111,7 @@ fold of an order that tells no fact of its own (`InputsResolvedV1`, `OutputListe
 the ordering account `OrderChanged` (`order`, `event`, correlated by the order), so its order page and its agent re-read
 get-order. An agent's registration approved, denied or claimed tells the account that decided `RegistrationChanged` (`status`,
 `agent`, the label it gave itself, and `event`, correlated by the account; never the registration's id, its device code, nor the
-code it showed), so the approving page sees the agent take its key; an object stored or deleted tells the account
+code it showed), so the approving page sees the agent take its key; an object stored or deleted, or an object's or an output's own keep set (spec#390), tells the account
 `StorageChanged` (`event`, correlated by the account; never the object's key), so its agent re-reads get-storage. A message on
 the support thread is told as `FeedbackSubmitted` (the person's) or `SupportReplyPosted` (ours), `message_id` and `author`,
 correlated by the message, to the account and, with `account` added, to the admin feed; never its words. What came of an
@@ -164,6 +164,8 @@ index. Every search is filtered on `docType.keyword`, and on `partition.keyword`
 | `TryGetAdministratorsAsync()`: get-administrators | partition `platform-001`, `docType` Administrator with a `keyHash.keyword` (a revoked one keeps its document, keyless), up to 200 |
 | `TryGetPlatformSettingsAsync()`: get-platform-settings, get-registry | partition `platform-001`, `docType` PlatformSetting, up to 200; a setting with no document holds the API's catalogue default |
 | `TryListObjectsAsync(account, prefix, after, limit)`, `TryGetObjectAsync(account, key)`: get-storage, get-object-url and run-job's inputs | the account's partition, `docType` StorageObject, `name.keyword` the key (a key is at most 256 bytes, the index's `ignore_above`) |
+| `TryListKeptAsync(everything, accounts, most)`: list-expiring-storage (spec#390) | `docType` StorageObject, and Order with `outputState.keyword` stored, that hold a `keepUntil`, a `keepDays` above 0, or whose `partition.keyword` is an account with a `storage.keep_days` of its own; when is due is worked out in the API, never ranged or sorted on `storedAt`, `outputAt` or `keepUntil`, which an index made before them maps as text |
+| `TryGetAccountValuesAsync(setting)`: the accounts' own value of a setting | partition any, `docType` TenantSetting, `name.keyword` = the setting |
 | `TryGetObjectBytesAsync(account)`, `TryGetOutputBytesAsync(account)`: the account's usage | a sum of `objectBytes` over its StorageObjects, and of `outputBytes` over its Orders whose `outputState.keyword` is stored |
 | `TryGetPendingOutputOrdersAsync()`: get-market-board, get-menu | every Order with `outputState.keyword` pending |
 | a node's key | a search across partitions: `docType` Node, `keyHash.keyword` = hash; the one hit confirmed by a GET of `{partition}:{id}` (the search lags a refresh), the account its `partition` |

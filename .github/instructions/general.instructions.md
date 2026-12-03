@@ -26,8 +26,8 @@ repository's own that it holds every change to, and what its reviewer reads with
   Another account's order moving on a node (placed, a node fact, a stop, an end, requeued off it; never its metering, landings,
   port or output) is `NodeChanged` to the node's account, never naming the order; an
   order's fold with no fact of its own is `OrderChanged` (the order's id and the event's name); a registration decided or claimed
-  is `RegistrationChanged` (its status and the agent's label, never its id nor its code); an object stored or deleted is
-  `StorageChanged` (the event's name, never the key).
+  is `RegistrationChanged` (its status and the agent's label, never its id nor its code); an object stored or deleted, or an object's or
+  an output's own keep set, is `StorageChanged` (the event's name, never the key).
   All one event tells goes in one append: a second append at the same position is taken as told already.
 - ONE document class (`PlatformDoc`), flat, in ONE index every account shares; an entity is a `DocType` value and the
   fields it needs, never a second class or a second index without the reason written in the README. Every document lives
