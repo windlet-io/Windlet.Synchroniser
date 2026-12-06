@@ -338,6 +338,8 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>The archive's files as the node listed them, at most 1,000 (a JSON array of path, bytes and, in an output.tar, offset).</summary>
     public string? OutputFilesJson { get; set; }
     public bool? OutputFilesTruncated { get; set; }
+    /// <summary>The names people gave files of the output (spec#394), a JSON array of path and name in path order; null when none is named.</summary>
+    public string? OutputNamesJson { get; set; }
     public int? OutputSeconds { get; set; }
     public string? OutputReason { get; set; }
     public DateTime? OutputAt { get; set; }

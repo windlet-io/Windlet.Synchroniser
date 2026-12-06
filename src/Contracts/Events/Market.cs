@@ -390,6 +390,14 @@ public class OutputKeepSetV1
     public DateTime SetAt { get; set; }
 }
 
+/// <summary>The name a person gave one file of the order's stored output (spec#394); a null Name gives the file back its made name.</summary>
+public class OutputFileNamedV1
+{
+    public string Path { get; set; } = string.Empty;
+    public string? Name { get; set; }
+    public DateTime NamedAt { get; set; }
+}
+
 /// <summary>The platform deleted the stored output once it was kept as long as it was to be (spec#390): forgotten, with the reason.</summary>
 public class OutputExpiredV1
 {

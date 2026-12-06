@@ -363,6 +363,36 @@ public class StorageTests
     }
 
     [Test]
+    public void A_file_of_the_output_named_is_on_the_order_in_path_order_renamed_replaces_and_no_name_gives_it_back()
+    {
+        Run();
+        Send(new OutputsStoredV1 { Bytes = 4096, Files = [new OutputFile { Path = "model.safetensors", Bytes = 4000 }, new OutputFile { Path = "config.json", Bytes = 96 }], Seconds = 12, StoredAt = T0.AddSeconds(30) }, OrderId, Orderer, T0.AddSeconds(30));
+        string[] Names() => JsonNode.Parse(Order.OutputNamesJson!)!.AsArray().Select(n => $"{n!["Path"]!.GetValue<string>()}={n["Name"]!.GetValue<string>()}").ToArray();
+
+        Send(new OutputFileNamedV1 { Path = "model.safetensors", Name = "llama-ft", NamedAt = T0.AddSeconds(40) }, OrderId, Orderer, T0.AddSeconds(40));
+        Assert.That(Names(), Is.EqualTo(new[] { "model.safetensors=llama-ft" }));
+        Assert.That(Told("OrderChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OutputFileNamed"));
+        Assert.That(Told("StorageChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OutputFileNamed"));
+
+        Send(new OutputFileNamedV1 { Path = "config.json", Name = "llama-ft config", NamedAt = T0.AddSeconds(41) }, OrderId, Orderer, T0.AddSeconds(41));
+        Send(new OutputFileNamedV1 { Path = "model.safetensors", Name = "llama-ft v2", NamedAt = T0.AddSeconds(42) }, OrderId, Orderer, T0.AddSeconds(42));
+        Assert.That(Names(), Is.EqualTo(new[] { "config.json=llama-ft config", "model.safetensors=llama-ft v2" }));
+
+        Send(new OutputFileNamedV1 { Path = "config.json", Name = null, NamedAt = T0.AddSeconds(43) }, OrderId, Orderer, T0.AddSeconds(43));
+        Assert.That(Names(), Is.EqualTo(new[] { "model.safetensors=llama-ft v2" }));
+        Send(new OutputFileNamedV1 { Path = "model.safetensors", Name = "", NamedAt = T0.AddSeconds(44) }, OrderId, Orderer, T0.AddSeconds(44));
+        Assert.That(Order.OutputNamesJson, Is.Null);
+    }
+
+    [Test]
+    public void A_file_named_for_an_order_never_declared_makes_no_order_and_tells_nothing()
+    {
+        Send(new OutputFileNamedV1 { Path = "model.safetensors", Name = "llama-ft", NamedAt = T0 }, OrderId, Orderer);
+        Assert.That(_store.OfType(DocTypes.Order), Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
+    }
+
+    [Test]
     public void A_stop_the_market_ended_after_the_start_leaves_an_output_pending()
     {
         Queue();

@@ -558,6 +558,24 @@ public partial class SynchroniserService
         _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OutputKeepSetV1)), StorageChangedOn(account, nameof(Market.OutputKeepSetV1), doc.Applies), .. TellOrder(doc, nameof(Market.OutputKeepSetV1))]);
     }
 
+    private sealed record OutputName(string Path, string Name);
+
+    /// <summary>The name a person gave one file of the output, set, replaced or (no name) removed: an order with no fact of its own, told as OrderChanged, and as StorageChanged, since get-storage lists the outputs.</summary>
+    private void HandleOutputFileNamedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.OutputFileNamedV1), out var doc)) return;
+        var e = data.ToEvent<Market.OutputFileNamedV1>();
+        var names = (Flat.Parse<List<OutputName>>(doc.OutputNamesJson) ?? []).Where(n => n.Path != e.Path).ToList();
+        if (!string.IsNullOrEmpty(e.Name)) names.Add(new OutputName(e.Path, e.Name));
+        doc.OutputNamesJson = names.Count == 0 ? null : Flat.Json(names.OrderBy(n => n.Path, StringComparer.Ordinal).ToList());
+        doc.Applies = At(e.NamedAt, ctx);
+        Indexer.Index(doc, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OutputFileNamedV1)), StorageChangedOn(account, nameof(Market.OutputFileNamedV1), doc.Applies), .. TellOrder(doc, nameof(Market.OutputFileNamedV1))]);
+    }
+
     private void HandleOutputExpiredV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.OutputExpiredV1>(data, metadata, (doc, e, ctx) =>
         {
