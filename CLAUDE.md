@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-How Windlet is built and shipped is [`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md), the one lifecycle of the six
+How Windlet is built and shipped is [`Windlet.Api/SDLC.md`](https://git.dotquant.io/amarcode-studios/Windlet.Api/src/branch/main/SDLC.md), the one lifecycle of the six
 Windlet repositories, with the local testbed `Windlet.Api/TESTBED.md`; this repository's own rules are
 [`.github/instructions/general.instructions.md`](.github/instructions/general.instructions.md). Read both before changing anything, and keep them the current rule when a change moves the process. What the projector is, what it
 projects and how to run it is [`README.md`](README.md). In short:
