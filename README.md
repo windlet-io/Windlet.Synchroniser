@@ -226,7 +226,7 @@ pwsh scripts/gate.ps1        # or scripts/gate.sh
 
 ## How it is built and shipped
 
-The workspace's lifecycle is [`Windlet.Api/SDLC.md`](https://github.com/Amarcode-Studios/Windlet.Api/blob/main/SDLC.md), with the local testbed `Windlet.Api/TESTBED.md`: every change on
+The workspace's lifecycle is [`Windlet.Api/SDLC.md`](https://git.dotquant.io/amarcode-studios/Windlet.Api/src/branch/main/SDLC.md), with the local testbed `Windlet.Api/TESTBED.md`: every change on
 `main`, proven on the testbed and reviewed (`/windlet-review`) before the push, then deployed by
 `Windlet.Api/testbed/deploy-prod.sh`. This repository's own rules are [`.github/instructions/general.instructions.md`](.github/instructions/general.instructions.md);
 [`CLAUDE.md`](CLAUDE.md) is the assistant's reading of both, with the projection's rules.
