@@ -669,7 +669,7 @@ public class CatchUpFoldTests(Store store)
             foreach (var (evt, at, sender) in history)
                 previous.Send(evt, node, Other, at, sender);
         var before = Snapshot();
-        Assert.That(Stored(node, Other)?.BroughtOnBy, Is.EqualTo("maria"), "spec#360: the first sender holds it");
+        Assert.That(Stored(node, Other)?.BroughtOnBy, Is.EqualTo("maria"), "Windlet.Ui#223: the first sender holds it");
 
         using var again = Projection(live: false);
         Assert.Multiple(() =>

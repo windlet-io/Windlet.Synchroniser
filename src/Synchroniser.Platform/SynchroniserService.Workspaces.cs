@@ -8,7 +8,7 @@ using Windlet.Synchroniser.Platform.Model;
 namespace Windlet.Synchroniser.Platform;
 
 /// <summary>
-/// Workspaces (behavioralstate/spec#200, Sudio's pattern). A workspace is an account of its own: its Account document has Kind
+/// Workspaces (Windlet.Ui#93, Sudio's pattern). A workspace is an account of its own: its Account document has Kind
 /// "workspace", in its own partition, folded by every per-account fact like a person's. Its people are three documents: a Member
 /// in the WORKSPACE's partition (what the gates read by id: member:{personId}), a Membership in the PERSON's partition (their list
 /// of workspaces: membership:{workspaceId}), and an Invitation in the PLATFORM's partition (found by the invited email, before that
@@ -16,7 +16,7 @@ namespace Windlet.Synchroniser.Platform;
 /// WHAT IS TOLD IS READABLE: before a WorkspaceChanged goes out, the index is made searchable (the projector's writes do not wait
 /// for Elasticsearch's refresh), so a page or an agent that re-reads on the message reads the change, once, with no polling. These
 /// facts are rare, so the refresh costs nothing the projection would notice. Each is told on the change stream as WorkspaceChanged
-/// on the workspace's, its people's and the invited accounts' streams (spec#246), in the event's one append; the person an
+/// on the workspace's, its people's and the invited accounts' streams (Windlet.Ui#136), in the event's one append; the person an
 /// invitation is for is found by the invited email among the accounts, and the email itself never travels.
 /// </summary>
 public partial class SynchroniserService
@@ -307,7 +307,7 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// <c>WorkspaceChanged</c> on one account's stream (spec#246): the workspace's id and the event's name without its version,
+    /// <c>WorkspaceChanged</c> on one account's stream (Windlet.Ui#136): the workspace's id and the event's name without its version,
     /// correlated by the workspace; never an email, a role or a name. The reader re-reads list-workspace-members, list-workspaces or
     /// list-invitations.
     /// </summary>

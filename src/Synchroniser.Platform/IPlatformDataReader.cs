@@ -13,7 +13,7 @@ public interface IPlatformDataReader : IMultiTenantDataReader<PlatformDoc>
     IReadOnlyList<PlatformDoc> PendingInvitationsOf(string workspaceId);
 
     /// <summary>
-    /// What a closed account leaves in its partition for the close to remove (spec#176), the write buffer first: every document there but
+    /// What a closed account leaves in its partition for the close to remove (Windlet.Ui#72), the write buffer first: every document there but
     /// the Account itself, which stays closed for the gates to read, those other streams' facts end (the Market's orders and nodes, a
     /// workspace's Membership), its conversation with support, which the close stamps closed, and its cash, which later facts still move. At most <see cref="PlatformDocumentRepo.MaxClosedRead"/> in one read.
     /// </summary>

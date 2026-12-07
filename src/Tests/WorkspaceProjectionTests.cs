@@ -7,7 +7,7 @@ using Windlet.Synchroniser.Tests.Fakes;
 namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
-/// Workspaces (behavioralstate/spec#200): the workspace's account is an Account in its own partition; its people are a Member in
+/// Workspaces (Windlet.Ui#93): the workspace's account is an Account in its own partition; its people are a Member in
 /// the workspace's partition (what the gates read), a Membership in the person's (their list), and an Invitation in the platform's.
 /// </summary>
 public class WorkspaceProjectionTests
@@ -445,7 +445,7 @@ public class WorkspaceProjectionTests
             (Workspace, "WorkspaceChanged", Workspace, "MemberJoined"), (Maria, "WorkspaceChanged", Workspace, "MemberJoined"),
             (Workspace, "AccountChanged", null, "WorkspaceHandedOver"), (Workspace, "WorkspaceChanged", Workspace, "WorkspaceHandedOver"), (Owner, "WorkspaceChanged", Workspace, "WorkspaceHandedOver"), (Maria, "WorkspaceChanged", Workspace, "WorkspaceHandedOver"),
             (Workspace, "WorkspaceChanged", Workspace, "MemberLeft"), (Owner, "WorkspaceChanged", Workspace, "MemberLeft"),
-        }), "the workspace, each person it concerns, and the account an invitation is for: each once, the account's own change first (spec#246)");
+        }), "the workspace, each person it concerns, and the account an invitation is for: each once, the account's own change first (Windlet.Ui#136)");
         Assert.That(stream.Positions, Has.Count.EqualTo(5), "one append per event the workspace was told of; its creation tells nothing until it opens");
         var told = stream.Appended.Where(a => a.Envelope["type"]!.GetValue<string>() == "WorkspaceChanged").ToList();
         Assert.That(told.All(a => a.Envelope["correlationid"]!.GetValue<string>() == Workspace && a.Envelope["data"]!.AsObject().Count == 2 && a.Envelope["windletnode"] is null), Is.True);

@@ -19,7 +19,7 @@ namespace Windlet.Synchroniser.Platform;
 /// names (an Account, a Registration, a support message, an administrator), told apart by <c>DocType</c>. Facts a handler
 /// needs must be ON THE EVENT; the only lookups are into this same read model (the document to fold onto). It sends no
 /// command. THE RULE: a fold that changed a document ends by telling the change stream (<see cref="IChangeStream"/>,
-/// spec#246), in one append, what a page or an agent must re-read: a change to the account itself as AccountChanged (the event's
+/// Windlet.Ui#136), in one append, what a page or an agent must re-read: a change to the account itself as AccountChanged (the event's
 /// name and when, never its data), the market's facts as data, once what they will read is searchable. Every fact is offered,
 /// replay included; the stream tells what is after its own checkpoint.
 /// </summary>
@@ -101,7 +101,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
                 else SetApiKeys(doc, ApiKeys(doc).Where(k => k.Id != e.KeyId).ToList());
             }, (e, ctx) => At(e.RevokedAt, ctx)) },
         // Closed for good: its keys go with it, and the gate's read of the account says so at once. Its inbox thread's end is told
-        // in the same append as the account's change. A person's account then leaves nothing else in the read model (spec#176): what
+        // in the same append as the account's change. A person's account then leaves nothing else in the read model (Windlet.Ui#72): what
         // its partition held goes, the closed Account staying for the gates. A workspace's keeps what WorkspaceClosedV1 reads and removes.
         { nameof(AccountClosedV1), (d, m) =>
             {
@@ -337,7 +337,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     private static string ObjectId(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
 
     /// <summary>
-    /// The account's storage changed: told on its stream as <c>StorageChanged</c> (spec#246), the event's name and when, never the
+    /// The account's storage changed: told on its stream as <c>StorageChanged</c> (Windlet.Ui#136), the event's name and when, never the
     /// object's key, once the partition is searchable; the page and the agent re-read get-storage.
     /// </summary>
     private void TellStorage(string account, string eventName, DateTime applies)
@@ -350,7 +350,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         new(account, Envelope("StorageChanged", new JsonObject { ["event"] = Unversioned(eventName) }, account, applies, node: null, nodeOnly: false));
 
     /// <summary>
-    /// <c>RegistrationChanged</c> on the deciding account's stream (spec#246): the registration's status, the label the agent gave
+    /// <c>RegistrationChanged</c> on the deciding account's stream (Windlet.Ui#136): the registration's status, the label the agent gave
     /// itself (what the approving page showed the person) and the event's name, correlated by the account; never the
     /// registration's id, which is its device code, nor the code the agent showed.
     /// </summary>
@@ -367,7 +367,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
 
     /// <summary>
     /// The account's pages re-read get-account, a GET by id, real-time once the write landed: told on the account's stream as
-    /// <c>AccountChanged</c> (spec#246), with whatever else the event tells in the same append.
+    /// <c>AccountChanged</c> (Windlet.Ui#136), with whatever else the event tells in the same append.
     /// </summary>
     private void TellAccount(string account, string eventName, DateTime applies, params AccountEvent[] alsoTold) =>
         _changes.Append(Recorded, [AccountChangedOn(account, eventName, applies), .. alsoTold]);
@@ -473,7 +473,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     /// administrators are told, when the thread was listed, for the caller's one append; null when nothing is.
     /// </summary>
     /// <summary>
-    /// A closed person's account leaves nothing in the read model but its own closed document (spec#176): every other document of its
+    /// A closed person's account leaves nothing in the read model but its own closed document (Windlet.Ui#72): every other document of its
     /// partition goes, but those other streams' facts end (<see cref="PlatformDocumentRepo.KeptOnClose"/>). Silent: the account's own
     /// AccountChanged, told by the fold that calls this, is the one telling of the close, and a closed account has no page open to re-read.
     /// A read at its cap leaves the rest for the next start's replay, said in the log, never a second read of its own removals.
@@ -606,7 +606,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     /// <summary>
     /// A platform setting's value, one document per setting, searchable before the admin feed hears it as
     /// <c>PlatformSettingSet</c> (its name, its value, who set it), so an administrator's page or agent told of it reads it.
-    /// Who set it is the event's sender, in its metadata (spec#149), never a field of the event.
+    /// Who set it is the event's sender, in its metadata (Windlet.Ui#48), never a field of the event.
     /// </summary>
     private void HandlePlatformSettingSetV1(JsonElement data, JsonElement metadata)
     {
@@ -674,9 +674,9 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
     }
 
     /// <summary>
-    /// One of the account's own settings (spec#148 decision 9), one document per setting in the account's partition, searchable
+    /// One of the account's own settings (Windlet.Ui#47 decision 9), one document per setting in the account's partition, searchable
     /// before the account is told, so its page, its agent and its nodes' readings read the new value. Who set it is the event's
-    /// sender, in its metadata (spec#149). An account never declared takes none.
+    /// sender, in its metadata (Windlet.Ui#48). An account never declared takes none.
     /// </summary>
     private void HandleTenantSettingSetV1(JsonElement data, JsonElement metadata)
     {
@@ -697,8 +697,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
             SettingValue = e.Value, SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, Applies = at
         }, account);
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
-        // A price only an administrator sets for this account (spec#201), or the account's own value of a platform setting an
-        // administrator gave it (spec#148 slice 2): told to the administrators, the price never to the account, not even as
+        // A price only an administrator sets for this account (Windlet.Ui#94), or the account's own value of a platform setting an
+        // administrator gave it (Windlet.Ui#47 slice 2): told to the administrators, the price never to the account, not even as
         // AccountChanged on its stream. Told by the setting's name, as the edge takes each name from one command alone, whoever sent it.
         var price = e.Name.StartsWith("price.", StringComparison.Ordinal);
         var told = price ? "AccountPriceSet" : AccountOwnSettings.Contains(e.Name) ? "AccountSettingSet" : null;

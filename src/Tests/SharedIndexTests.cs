@@ -184,7 +184,7 @@ public class SharedIndexTests
             Assert.That(failure.ToString(), Does.Not.Contain(deviceCode));
         }
 
-        // A registration waits for the head (spec#128): the hand-over's flush is the one that sends it.
+        // A registration waits for the head (Windlet.Ui#28): the hand-over's flush is the one that sends it.
         foreach (var status in new[] { 400, 429 })
             using (var buffered = new Platform.PlatformDocumentRepo(_es.Client, "windlet-platform", Buffered, _log))
             {
@@ -210,7 +210,7 @@ public class SharedIndexTests
 
         Assert.Multiple(() =>
         {
-            repo.WithNoDelay();   // a registration waits for the head (spec#128): the hand-over's flush sends it
+            repo.WithNoDelay();   // a registration waits for the head (Windlet.Ui#28): the hand-over's flush sends it
             Assert.That(repo.PendingWrites, Is.Zero, "what can never land is dropped: the buffer drains and the checkpoint moves");
             Assert.That(repo.FlushAllTenants(), Is.True);
             Assert.That(_es.Has("windlet-platform", $"{Platform.SynchroniserService.PlatformTenantId}:r-1"), Is.True, "the good write lands");

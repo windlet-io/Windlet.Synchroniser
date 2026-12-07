@@ -380,7 +380,7 @@ public class PlatformTests
         Assert.That(_stream.Appended.Select(t => (t.TenantId, t.Envelope["type"]!.GetValue<string>(), t.Envelope["data"]!["event"]!.GetValue<string>())), Is.EqualTo(new[]
         {
             (Tenant, "AccountChanged", "IndividualOnboarded"), (Tenant, "AccountChanged", "ApiKeyGenerated"), (Tenant, "AccountChanged", "ApiKeyRevoked")
-        }), "spec#246: an open page and the account's agents hear it, by name with no version");
+        }), "Windlet.Ui#136: an open page and the account's agents hear it, by name with no version");
         var told = _stream.Appended[1].Envelope;
         Assert.Multiple(() =>
         {

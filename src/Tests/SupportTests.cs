@@ -197,7 +197,7 @@ public class SupportTests
         Assert.That(Thread.ClosedAt, Is.EqualTo(T0.AddDays(1)));
         Assert.That(ToldClosed(), Is.EqualTo(1), "the person waited: the administrators' list loses the thread, so they are told");
         Assert.That(_stream.Appended.Select(t => (t.TenantId, t.Envelope["type"]!.GetValue<string>())),
-            Is.EqualTo(new[] { (Tenant, "AccountChanged"), (SynchroniserService.AdminFeed, "SupportThreadClosed") }), "the account hears it closed too (spec#246)");
+            Is.EqualTo(new[] { (Tenant, "AccountChanged"), (SynchroniserService.AdminFeed, "SupportThreadClosed") }), "the account hears it closed too (Windlet.Ui#136)");
         Assert.That(_stream.Positions, Has.Count.EqualTo(1), "all one event tells, in one append: a second at its position would be taken as told already");
 
         _store.Remove(SynchroniserService.SupportThreadId, Tenant);

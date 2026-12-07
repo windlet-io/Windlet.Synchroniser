@@ -38,10 +38,10 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     protected override string LogId(string storedId) => Redacted(storedId);
 
     /// <summary>
-    /// What the API's gate lets a key in by, and what its device flow mints a key from, waits for the head (spec#128): every
+    /// What the API's gate lets a key in by, and what its device flow mints a key from, waits for the head (Windlet.Ui#28): every
     /// start replays from 0 over the last start's index, and a replayed account, administrator or node holding a key that was
     /// later revoked or replaced (or a registration approved and later claimed) would open the door again from the flush
-    /// until the replay reached the event that took it. So does a platform setting (spec#148), which the API serves every account
+    /// until the replay reached the event that took it. So does a platform setting (Windlet.Ui#47), which the API serves every account
     /// as it stands: a replayed value an administrator later replaced would be served again until the replay reached the
     /// replacement. So does a workspace's Member, what the gates read: a replayed member who was later removed would be let in
     /// again, with the Membership and the Invitation that say the same. So does an account's Cash, which a rebuilt index would serve

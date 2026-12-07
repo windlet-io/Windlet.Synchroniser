@@ -10,7 +10,7 @@ namespace Windlet.Synchroniser.Platform;
 
 /// <summary>
 /// Windlet.Market's orders and nodes, folded onto their documents and TOLD: the account's events stream (<see cref="IChangeStream"/>,
-/// behavioralstate/spec#124) carries the fact itself as BEST's CloudEvent of its own type. A fact a node must act on (its
+/// Windlet.Ui#24) carries the fact itself as BEST's CloudEvent of its own type. A fact a node must act on (its
 /// placement, a stop, the end of what it runs) is addressed to it: by the CloudEvents extension <c>windletnode</c> (the node's
 /// id) on the ordering account's stream when the node is that account's own, else told a second time on the node's account,
 /// kept to the node's credential (<c>windletaudience: node</c>), so the node's account never reads another account's order.
@@ -79,20 +79,20 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// An order by an offer or a filter (spec#252): what it asked for and the offers it accepts at their queued prices go on the order,
-    /// and its price is the highest accepted, which the account's cap holds until its placement sets one (spec#253). No size.
+    /// An order by an offer or a filter (Windlet.Ui#141): what it asked for and the offers it accepts at their queued prices go on the order,
+    /// and its price is the highest accepted, which the account's cap holds until its placement sets one (Windlet.Ui#142). No size.
     /// </summary>
     private void HandleJobQueuedV9(JsonElement data, JsonElement metadata) =>
         QueuedByOffer(data.ToEvent<Market.JobQueuedV9>(), metadata, nameof(Market.JobQueuedV9));
 
-    /// <summary>As the ninth, with the floors a node must meet to be given it (spec#287), which market-pm reads off the board after a restart.</summary>
+    /// <summary>As the ninth, with the floors a node must meet to be given it (Windlet.Ui#167), which market-pm reads off the board after a restart.</summary>
     private void HandleJobQueuedV11(JsonElement data, JsonElement metadata)
     {
         var e = data.ToEvent<Market.JobQueuedV11>();
         QueuedByOffer(e, metadata, nameof(Market.JobQueuedV11), e.ImageRoomFloorBytes, e.DownloadFloorBytesPerSecond);
     }
 
-    /// <summary>As the eighth, by size, with the floors a node must meet to be given it (spec#287); a disk only when it has one.</summary>
+    /// <summary>As the eighth, by size, with the floors a node must meet to be given it (Windlet.Ui#167); a disk only when it has one.</summary>
     private void HandleJobQueuedV10(JsonElement data, JsonElement metadata)
     {
         var e = data.ToEvent<Market.JobQueuedV10>();
@@ -124,7 +124,7 @@ public partial class SynchroniserService
     /// the fourth its image's size from the platform's registry, which market-pm holds a node's image bound to, the sixth its network
     /// and the sites it may reach, which its node is told when it is placed, the seventh its port, which its node is told too, and the
     /// address the gateway answers it at, which only its account is, once the job answers, and the eighth that it lands, which its node is told too;
-    /// the tenth and eleventh the floors a node must meet to be given it (spec#287), kept on the order for market-pm and never told to the account.
+    /// the tenth and eleventh the floors a node must meet to be given it (Windlet.Ui#167), kept on the order for market-pm and never told to the account.
     /// </summary>
     private void Queued(Market.JobQueuedV1 e, long? hostMemoryBytes, EventContext ctx, string eventName, long? diskBytes = null, List<string>? inputs = null, long? imageBytes = null, string? network = null, List<string>? sites = null, int? port = null, string? endpoint = null, bool? land = null, string? asked = null, string? acceptedJson = null, long? imageRoomFloorBytes = null, long? downloadFloorBytesPerSecond = null)
     {
@@ -170,7 +170,7 @@ public partial class SynchroniserService
         });
 
     /// <summary>
-    /// An order by an offer or a filter placed as one of the offers it accepts (spec#253): its offer, its model and the price it is billed at
+    /// An order by an offer or a filter placed as one of the offers it accepts (Windlet.Ui#142): its offer, its model and the price it is billed at
     /// from here, which its receipt tells. An earlier attempt's placement, delivered again, changes none of them.
     /// </summary>
     private void HandleJobPlacedV3(JsonElement data, JsonElement metadata) =>
@@ -186,7 +186,7 @@ public partial class SynchroniserService
 
     /// <summary>
     /// An order by an offer or a filter queued again is on no card: it names no offer or model, and is priced at the highest offer it
-    /// accepts again, as when it was queued, until its next placement sets one (spec#253).
+    /// accepts again, as when it was queued, until its next placement sets one (Windlet.Ui#142).
     /// </summary>
     private static void Unplaced(PlatformDoc doc)
     {
@@ -217,7 +217,7 @@ public partial class SynchroniserService
         doc.AttemptsJson is { } kept && JsonNode.Parse(kept)!.AsArray().OfType<JsonObject>().Any(a => a["node_id"]?.GetValue<string>() == nodeId);
 
     /// <summary>A placement on a node that failed the order since is an earlier attempt's, delivered again: not folded, nor told.</summary>
-    /// <summary>What an order named, on every fact told of it: its size, or for an order by an offer or a filter (spec#252) what it asked for, never a null size.</summary>
+    /// <summary>What an order named, on every fact told of it: its size, or for an order by an offer or a filter (Windlet.Ui#141) what it asked for, never a null size.</summary>
     private static void Ordered(JsonObject data, PlatformDoc doc)
     {
         if (doc.Asked is { } asked) data["asked"] = asked;
@@ -605,10 +605,10 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// The order's receipt: an order by size names its size, price and currency; one by an offer or a filter (spec#252) names what it
+    /// The order's receipt: an order by size names its size, price and currency; one by an offer or a filter (Windlet.Ui#141) names what it
     /// asked for and the offers it accepts at their queued prices (never the device names its cards are matched by), with the highest as its
-    /// price until its placement (spec#253) names the offer and model it was placed as and sets that offer's price. Placed on a node of its
-    /// own account's, every price on it is 0, however it was ordered (spec#293).
+    /// price until its placement (Windlet.Ui#142) names the offer and model it was placed as and sets that offer's price. Placed on a node of its
+    /// own account's, every price on it is 0, however it was ordered (Windlet.Ui#173).
     /// </summary>
     private static JsonObject Receipt(PlatformDoc doc, bool placed = true)
     {
@@ -649,14 +649,14 @@ public partial class SynchroniserService
     private static readonly HashSet<string> OperatorHears = ["JobPlaced", "NodeFactReported", "JobStopping", "JobFailed", "JobStopped"];
 
     /// <summary>
-    /// <c>OrderChanged</c> on the ordering account's stream (spec#246) for a fold that tells no fact of its own (its inputs resolved,
+    /// <c>OrderChanged</c> on the ordering account's stream (Windlet.Ui#136) for a fold that tells no fact of its own (its inputs resolved,
     /// its output's list grown): the order's id and the event's name, never its data; the page and the agent re-read get-order.
     /// </summary>
     public static AccountEvent OrderChangedOn(PlatformDoc order, string eventName) =>
         new(order.TenantId!, Envelope("OrderChanged", new JsonObject { ["order"] = order.Id, ["event"] = Unversioned(eventName) }, order.Id, order.Applies, node: null, nodeOnly: false));
 
     /// <summary>
-    /// <c>NodeChanged</c> on the stream of the account whose node another account's order moved on (spec#246): the node's name and
+    /// <c>NodeChanged</c> on the stream of the account whose node another account's order moved on (Windlet.Ui#136): the node's name and
     /// the event's name, correlated by the node's id, never the order nor its account; the operator's page re-reads get-node.
     /// </summary>
     public static AccountEvent OperatorNodeChangedOn(string operatorAccount, string node, string? name, string eventName, DateTime at) =>
@@ -843,7 +843,7 @@ public partial class SynchroniserService
 
     /// <summary>
     /// Up or lost: the operator's stream hears it, correlated by the node's id, which is how the node reads its own state. A node
-    /// in any state but up is not idle (spec#333): its <c>IdleSince</c> goes with the state, in the same write and the same telling.
+    /// in any state but up is not idle (Windlet.Ui#204): its <c>IdleSince</c> goes with the state, in the same write and the same telling.
     /// </summary>
     private void HandleNodeStateChangedV1(JsonElement data, JsonElement metadata)
     {
@@ -884,7 +884,7 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// <c>NodeChanged</c> on the node's account's stream (spec#246): its name, the event's name without its version, and when; never
+    /// <c>NodeChanged</c> on the node's account's stream (Windlet.Ui#136): its name, the event's name without its version, and when; never
     /// its key's hash or label. Correlated by the node's id, as NodeStateChanged is; not addressed to the node itself.
     /// </summary>
     public static AccountEvent NodeChangedOn(PlatformDoc doc, string eventName) =>

@@ -308,7 +308,7 @@ public class AdminKeyRevokedV1
     public DateTime RevokedAt { get; set; }
 }
 
-/// <summary>A platform setting holds a new value (ConfiguringPlatform, the platform's stream; spec#148); who set it is the metadata's sender (spec#149).</summary>
+/// <summary>A platform setting holds a new value (ConfiguringPlatform, the platform's stream; Windlet.Ui#47); who set it is the metadata's sender (Windlet.Ui#48).</summary>
 public class PlatformSettingSetV1
 {
     public string Name { get; set; } = string.Empty;
@@ -316,7 +316,7 @@ public class PlatformSettingSetV1
     public DateTime SetAt { get; set; }
 }
 
-/// <summary>An administrator gave an account cash (Funding, the tenant's stream; spec#203), in whole millionths of the menu's currency; who gave it is the metadata's sender (spec#149).</summary>
+/// <summary>An administrator gave an account cash (Funding, the tenant's stream; Windlet.Ui#96), in whole millionths of the menu's currency; who gave it is the metadata's sender (Windlet.Ui#48).</summary>
 public class CashGrantedV1
 {
     public string GrantId { get; set; } = string.Empty;
@@ -325,7 +325,7 @@ public class CashGrantedV1
     public DateTime At { get; set; }
 }
 
-/// <summary>An account bought cash and the provider confirmed the payment (Funding; spec#203): its amount before tax in whole millionths, and the provider's references.</summary>
+/// <summary>An account bought cash and the provider confirmed the payment (Funding; Windlet.Ui#96): its amount before tax in whole millionths, and the provider's references.</summary>
 public class CashBoughtV1
 {
     public string PaymentRef { get; set; } = string.Empty;
@@ -338,7 +338,7 @@ public class CashBoughtV1
     public DateTime At { get; set; }
 }
 
-/// <summary>Cash the provider says left an account (Funding; spec#203), a refund or a dispute's withdrawal, under its own Ref, in whole millionths before tax.</summary>
+/// <summary>Cash the provider says left an account (Funding; Windlet.Ui#96), a refund or a dispute's withdrawal, under its own Ref, in whole millionths before tax.</summary>
 public class CashTakenBackV1
 {
     public string Ref { get; set; } = string.Empty;
@@ -348,7 +348,7 @@ public class CashTakenBackV1
     public DateTime At { get; set; }
 }
 
-/// <summary>Cash taken back that came back (Funding; spec#203), a dispute won or a refund that failed, under the Ref it was taken back by.</summary>
+/// <summary>Cash taken back that came back (Funding; Windlet.Ui#96), a dispute won or a refund that failed, under the Ref it was taken back by.</summary>
 public class CashRestoredV1
 {
     public string Ref { get; set; } = string.Empty;
@@ -358,7 +358,7 @@ public class CashRestoredV1
 }
 
 /// <summary>
-/// Cash the platform drew from an account for what it used (Funding; spec#203), raised by the funding process manager: Ref is what it
+/// Cash the platform drew from an account for what it used (Funding; Windlet.Ui#96), raised by the funding process manager: Ref is what it
 /// was drawn for (the order's id when Kind is "compute", the only kind for now), Amount positive in whole millionths of the currency,
 /// which it takes away and can leave below zero.
 /// </summary>
@@ -371,7 +371,7 @@ public class CashDrawnV1
     public DateTime At { get; set; }
 }
 
-/// <summary>One of the account's own settings holds a new value (ManagingAccount, the account's stream; spec#148 decision 9); who set it is the metadata's sender (spec#149).</summary>
+/// <summary>One of the account's own settings holds a new value (ManagingAccount, the account's stream; Windlet.Ui#47 decision 9); who set it is the metadata's sender (Windlet.Ui#48).</summary>
 public class TenantSettingSetV1
 {
     public string Name { get; set; } = string.Empty;
@@ -405,7 +405,7 @@ public class ObjectStoredV1
     public DateTime StoredAt { get; set; }
 }
 
-/// <summary>One object's own value of how long it is kept (spec#390): Days from its store (0 until deleted) or Until a moment; neither gives it back to the account's.</summary>
+/// <summary>One object's own value of how long it is kept (Windlet.Ui#248): Days from its store (0 until deleted) or Until a moment; neither gives it back to the account's.</summary>
 public class ObjectKeepSetV1
 {
     public string Key { get; set; } = string.Empty;

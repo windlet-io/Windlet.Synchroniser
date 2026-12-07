@@ -56,7 +56,7 @@ public class NodeFactReportedV1
 }
 
 /// <summary>
-/// The order's end, metered (spec#201, decision 16): the whole seconds it ran, those billed (none when its node ended it after its
+/// The order's end, metered (Windlet.Ui#94, decision 16): the whole seconds it ran, those billed (none when its node ended it after its
 /// start), what ended it (job, client or node), its receipt's price and the amount billed in whole millionths of its currency.
 /// </summary>
 public class RunMeteredV1
@@ -149,14 +149,14 @@ public class NodeClosedV1
     public DateTime ClosedAt { get; set; }
 }
 
-/// <summary>The node is open and up with nothing to run, since when (spec#333).</summary>
+/// <summary>The node is open and up with nothing to run, since when (Windlet.Ui#204).</summary>
 public class NodeIdledV1
 {
     public DateTime Since { get; set; }
     public DateTime IdledAt { get; set; }
 }
 
-/// <summary>The node is idle no longer: it was given something to run, or is no longer open and up (spec#333).</summary>
+/// <summary>The node is idle no longer: it was given something to run, or is no longer open and up (Windlet.Ui#204).</summary>
 public class NodeIdleEndedV1
 {
     public DateTime EndedAt { get; set; }
@@ -199,7 +199,7 @@ public class JobQueuedV4 : JobQueuedV2
     public List<string>? Inputs { get; set; }
 }
 
-/// <summary>An order taken with a network and the sites the edge read for it (spec#211); it always has a disk. V5 is held for spec#201.</summary>
+/// <summary>An order taken with a network and the sites the edge read for it (Windlet.Ui#104); it always has a disk. V5 is held for Windlet.Ui#94.</summary>
 public class JobQueuedV6 : JobQueuedV2
 {
     public long DiskBytes { get; set; }
@@ -209,7 +209,7 @@ public class JobQueuedV6 : JobQueuedV2
     public List<string>? Sites { get; set; }
 }
 
-/// <summary>An order taken with a port and the address the gateway answers it at, as the edge wrote it (spec#211), with a network when it also asks for one; it always has a disk.</summary>
+/// <summary>An order taken with a port and the address the gateway answers it at, as the edge wrote it (Windlet.Ui#104), with a network when it also asks for one; it always has a disk.</summary>
 public class JobQueuedV7 : JobQueuedV2
 {
     public long DiskBytes { get; set; }
@@ -221,7 +221,7 @@ public class JobQueuedV7 : JobQueuedV2
     public string Endpoint { get; set; } = string.Empty;
 }
 
-/// <summary>The order's job first answered on its port, as its node told, once (spec#211).</summary>
+/// <summary>The order's job first answered on its port, as its node told, once (Windlet.Ui#104).</summary>
 public class JobListeningV1
 {
     public string NodeId { get; set; } = string.Empty;
@@ -230,7 +230,7 @@ public class JobListeningV1
     public DateTime ListeningAt { get; set; }
 }
 
-/// <summary>An order taken that asked that what its job moves into /land reaches the account's storage as it runs (spec#218), with a port and a network when it asked for those.</summary>
+/// <summary>An order taken that asked that what its job moves into /land reaches the account's storage as it runs (Windlet.Ui#108), with a port and a network when it asked for those.</summary>
 public class JobQueuedV8 : JobQueuedV2
 {
     public long DiskBytes { get; set; }
@@ -244,9 +244,9 @@ public class JobQueuedV8 : JobQueuedV2
 }
 
 /// <summary>
-/// An order taken by an offer or a filter (behavioralstate/spec#252): what it asked for, the offers it accepts at their prices when it was
+/// An order taken by an offer or a filter (Windlet.Ui#141): what it asked for, the offers it accepts at their prices when it was
 /// queued, and every field it has of the earlier versions. It names no size and carries no one price: the receipt's is the highest
-/// accepted, the one its account's cap holds until its placement sets one (spec#253).
+/// accepted, the one its account's cap holds until its placement sets one (Windlet.Ui#142).
 /// </summary>
 public class JobQueuedV9 : JobQueuedV2
 {
@@ -263,7 +263,7 @@ public class JobQueuedV9 : JobQueuedV2
 }
 
 /// <summary>
-/// An order by size taken with the floors a node must meet to be given it (spec#287): the least image it can pull and the least speed its
+/// An order by size taken with the floors a node must meet to be given it (Windlet.Ui#167): the least image it can pull and the least speed its
 /// link measured, with every field the eighth version carries when the order has it, its disk among them when it has one.
 /// </summary>
 public class JobQueuedV10 : JobQueuedV2
@@ -280,7 +280,7 @@ public class JobQueuedV10 : JobQueuedV2
     public bool Land { get; set; }
 }
 
-/// <summary>An order by an offer or a filter taken with the floors a node must meet to be given it (spec#287), and every field of the ninth version.</summary>
+/// <summary>An order by an offer or a filter taken with the floors a node must meet to be given it (Windlet.Ui#167), and every field of the ninth version.</summary>
 public class JobQueuedV11 : JobQueuedV9
 {
     public long? ImageRoomFloorBytes { get; set; }
@@ -296,7 +296,7 @@ public class AcceptedOffer
     public List<string>? DeviceNames { get; set; }
 }
 
-/// <summary>One file the order's job moved into /land is stored on the account's storage (spec#218).</summary>
+/// <summary>One file the order's job moved into /land is stored on the account's storage (Windlet.Ui#108).</summary>
 public class ResultLandedV1
 {
     public string Name { get; set; } = string.Empty;
@@ -311,7 +311,7 @@ public class JobPlacedV2 : JobPlacedV1
     public long DiskBytes { get; set; }
 }
 
-/// <summary>An order by an offer or a filter placed as one of the offers it accepts (spec#253): the offer, its model and the price it is billed at from here.</summary>
+/// <summary>An order by an offer or a filter placed as one of the offers it accepts (Windlet.Ui#142): the offer, its model and the price it is billed at from here.</summary>
 public class JobPlacedV3 : JobPlacedV1
 {
     public long? DiskBytes { get; set; }
@@ -330,7 +330,7 @@ public class OutputFile
 {
     public string Path { get; set; } = string.Empty;
     public long Bytes { get; set; }
-    /// <summary>Where its bytes begin in a plain output.tar (spec#389), so a byte range reads it alone; null in an output.tar.gz.</summary>
+    /// <summary>Where its bytes begin in a plain output.tar (Windlet.Ui#247), so a byte range reads it alone; null in an output.tar.gz.</summary>
     public long? Offset { get; set; }
 }
 
@@ -360,7 +360,7 @@ public class OutputListedV1
     public DateTime ListedAt { get; set; }
 }
 
-/// <summary>The order's output archive is stored under its name, output.tar or output.tar.gz, its files with where each begins in an output.tar (spec#389).</summary>
+/// <summary>The order's output archive is stored under its name, output.tar or output.tar.gz, its files with where each begins in an output.tar (Windlet.Ui#247).</summary>
 public class OutputsStoredV2 : OutputsStoredV1
 {
     public string Archive { get; set; } = string.Empty;
@@ -382,7 +382,7 @@ public class OutputForgottenV1
     public DateTime ForgottenAt { get; set; }
 }
 
-/// <summary>The order's own value of how long its output and what it lands are kept (spec#390): Days from the store (0 until deleted) or Until a moment; neither gives it back to the account's.</summary>
+/// <summary>The order's own value of how long its output and what it lands are kept (Windlet.Ui#248): Days from the store (0 until deleted) or Until a moment; neither gives it back to the account's.</summary>
 public class OutputKeepSetV1
 {
     public int? Days { get; set; }
@@ -390,7 +390,7 @@ public class OutputKeepSetV1
     public DateTime SetAt { get; set; }
 }
 
-/// <summary>The name a person gave one file of the order's stored output (spec#394); a null Name gives the file back its made name.</summary>
+/// <summary>The name a person gave one file of the order's stored output (Windlet.Ui#252); a null Name gives the file back its made name.</summary>
 public class OutputFileNamedV1
 {
     public string Path { get; set; } = string.Empty;
@@ -398,7 +398,7 @@ public class OutputFileNamedV1
     public DateTime NamedAt { get; set; }
 }
 
-/// <summary>The platform deleted the stored output once it was kept as long as it was to be (spec#390): forgotten, with the reason.</summary>
+/// <summary>The platform deleted the stored output once it was kept as long as it was to be (Windlet.Ui#248): forgotten, with the reason.</summary>
 public class OutputExpiredV1
 {
     public string Reason { get; set; } = string.Empty;

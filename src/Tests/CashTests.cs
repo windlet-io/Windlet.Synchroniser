@@ -8,7 +8,7 @@ using Windlet.Synchroniser.Tests.Fakes;
 namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
-/// An account's cash (spec#203): one flat Cash document holding the balance in whole millionths and one document per fact, each fact told
+/// An account's cash (Windlet.Ui#96): one flat Cash document holding the balance in whole millionths and one document per fact, each fact told
 /// on the account's stream and the admin feed. The balance is a sum, so what every start replays over the last index must add nothing.
 /// </summary>
 public class CashTests

@@ -4,7 +4,7 @@ using KurrentDB.Client;
 namespace Windlet.Synchroniser.Core;
 
 /// <summary>
-/// The accounts' events for their agents, their pages' server and their nodes (behavioralstate/spec#124): the market's facts,
+/// The accounts' events for their agents, their pages' server and their nodes (Windlet.Ui#24): the market's facts,
 /// each a CloudEvent of its own type (JobQueued … JobStopped, NodeStateChanged), appended to one RabbitMQ stream that
 /// Windlet.Api serves as BEST's events stream. A stream is a log: a reader that reconnects reads on from its offset (its
 /// Last-Event-ID) for as long as the stream keeps it. This host is its ONE writer, so the stream's order is the order the facts

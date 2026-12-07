@@ -6,7 +6,7 @@ using Windlet.Synchroniser.Tests.Fakes;
 namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
-/// The platform's settings (spec#148): one document per setting in the platform's partition, the latest value an
+/// The platform's settings (Windlet.Ui#47): one document per setting in the platform's partition, the latest value an
 /// administrator set, and the admin feed told once it is searchable. No account hears of it.
 /// </summary>
 public class PlatformSettingTests

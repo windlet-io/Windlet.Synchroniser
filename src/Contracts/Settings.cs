@@ -27,7 +27,7 @@ public class Settings
     /// <summary>0 = replay from the start on EVERY start (rebuild the read model: the store is the truth, the index is disposable), 1 = from the saved position, 2 = from the live end.</summary>
     public int CatchUpFrom { get; set; } = 0;
 
-    /// <summary>The broker the change stream (`windlet-changes`, behavioralstate/spec#124) is appended to: amqp://... Empty = no stream.</summary>
+    /// <summary>The broker the change stream (`windlet-changes`, Windlet.Ui#24) is appended to: amqp://... Empty = no stream.</summary>
     public string BUS_LINK { get; set; } = string.Empty;
     /// <summary>The account that owns the platform's own nodes: a node registered under it is the fleet's, any other is hosted. The admin feed tells it as <c>owner</c>; Windlet.Api's setting of the same name must say the same.</summary>
     public string FleetTenantId { get; set; } = "fleet-001";

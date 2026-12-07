@@ -23,7 +23,7 @@ public partial class SynchroniserService
     /// </summary>
     public static string CashKey(DateTime at, string reference) => $"{at.ToUniversalTime().ToString("yyyyMMdd'T'HHmmss.fffffff", CultureInfo.InvariantCulture)}:{reference}";
 
-    /// <summary>An administrator gave the account cash (spec#203): told to the account as what it can read, to the administrators with who gave it.</summary>
+    /// <summary>An administrator gave the account cash (Windlet.Ui#96): told to the account as what it can read, to the administrators with who gave it.</summary>
     private void HandleCashGrantedV1(JsonElement data, JsonElement metadata)
     {
         var ctx = EventContext.From(metadata);
@@ -41,7 +41,7 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// A payment the provider confirmed (spec#203): told to the account with its references, to the administrators without the customer's, the cash before
+    /// A payment the provider confirmed (Windlet.Ui#96): told to the account with its references, to the administrators without the customer's, the cash before
     /// tax. Its Cash document keeps the customer, where the portal opens.
     /// </summary>
     private void HandleCashBoughtV1(JsonElement data, JsonElement metadata)
@@ -62,7 +62,7 @@ public partial class SynchroniserService
         }, doc => doc.CashBoughtBy = e.BoughtBy, Text(e.CustomerRef));
     }
 
-    /// <summary>Cash the provider says left an account (spec#203), told as what it took and the balance it left, which can be below zero.</summary>
+    /// <summary>Cash the provider says left an account (Windlet.Ui#96), told as what it took and the balance it left, which can be below zero.</summary>
     private void HandleCashTakenBackV1(JsonElement data, JsonElement metadata)
     {
         var ctx = EventContext.From(metadata);
@@ -78,7 +78,7 @@ public partial class SynchroniserService
         }, doc => doc.CashPaymentRef = e.PaymentRef);
     }
 
-    /// <summary>Cash taken back that came back (spec#203), told under the Ref it was taken back by.</summary>
+    /// <summary>Cash taken back that came back (Windlet.Ui#96), told under the Ref it was taken back by.</summary>
     private void HandleCashRestoredV1(JsonElement data, JsonElement metadata)
     {
         var ctx = EventContext.From(metadata);
@@ -95,7 +95,7 @@ public partial class SynchroniserService
     }
 
     /// <summary>
-    /// Cash the platform drew for what the account used (spec#203), told as what it took and the balance it left, which can be below zero.
+    /// Cash the platform drew for what the account used (Windlet.Ui#96), told as what it took and the balance it left, which can be below zero.
     /// A compute draw also marks its order drawn, set and never added so every delivery leaves it the same, and only an order the account
     /// holds: a draw for an order never declared takes the cash and makes no order.
     /// </summary>

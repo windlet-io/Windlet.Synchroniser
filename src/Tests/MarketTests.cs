@@ -60,7 +60,7 @@ public class MarketTests
         Send(new NodeFactReportedV1 { NodeId = NodeId, FactId = id, FactType = type, Fact = fact.ToJsonString(), ReportedAt = at ?? T0.AddSeconds(5) }, OrderId, Orderer, at ?? T0.AddSeconds(5));
     }
 
-    // ── an order's metering (spec#201, decision 16) ──
+    // ── an order's metering (Windlet.Ui#94, decision 16) ──
 
     private void Metered(long seconds, long billed, string cause, long amount, DateTime at) =>
         Send(new RunMeteredV1
@@ -129,7 +129,7 @@ public class MarketTests
         };
         var (data, meta) = Events.Of(evt, OrderId, Orderer, T0, new Dictionary<string, string> { ["sender-id"] = Orderer, ["sender-kind"] = "agent", ["sender-key"] = "k-2", ["sender-key-label"] = "ci runner" });
         _sut.ProcessEventAppeared(evt.GetType().Name, data, meta);
-        Assert.That((Order.SenderKey, Order.SenderKeyLabel), Is.EqualTo(((string?)"k-2", (string?)"ci runner")), "spec#311");
+        Assert.That((Order.SenderKey, Order.SenderKeyLabel), Is.EqualTo(((string?)"k-2", (string?)"ci runner")), "Windlet.Ui#184");
 
         Send(evt, "order-before", Orderer);
         Assert.That((_store["order-before", Orderer].SenderKey, _store["order-before", Orderer].SenderKeyLabel), Is.EqualTo(((string?)null, (string?)null)));
@@ -488,7 +488,7 @@ public class MarketTests
         var told = Told("NodeChanged").ToList();
         Assert.That(told.Select(t => (t.TenantId, t.Envelope["data"]!["node"]!.GetValue<string>(), t.Envelope["data"]!["event"]!.GetValue<string>())),
             Is.EqualTo(new[] { (Host, "lab-a", "NodeRegistered"), (Host, "lab-a", "NodeKeyReplaced"), (Host, "lab-a", "NodeKeyRevoked") }),
-            "the node's account hears each change to its key, so its key page re-reads (spec#246)");
+            "the node's account hears each change to its key, so its key page re-reads (Windlet.Ui#136)");
         Assert.That(told.Select(t => t.Envelope.ToJsonString()), Has.None.Contain(new string('a', 64)).And.None.Contain(new string('b', 64)), "never the key's hash");
         Assert.That(told.All(t => t.Envelope["correlationid"]!.GetValue<string>() == NodeId), Is.True);
     }
@@ -514,7 +514,7 @@ public class MarketTests
         }
         Onboard("lab-b", "maria", "agent", 'c', T0);
         Onboard("lab-b", "luca", "person", 'd', T0.AddMinutes(1));
-        Assert.That((_store[$"{Host}/lab-b", Host].BroughtOnBy, _store[$"{Host}/lab-b", Host].TokenHash), Is.EqualTo(((string?)"maria", (string?)new string('d', 64))), "spec#360: the first sender holds it");
+        Assert.That((_store[$"{Host}/lab-b", Host].BroughtOnBy, _store[$"{Host}/lab-b", Host].TokenHash), Is.EqualTo(((string?)"maria", (string?)new string('d', 64))), "Windlet.Ui#223: the first sender holds it");
         Onboard("lab-c", "admin-1", "admin", 'e', T0);
         Assert.That(_store[$"{Host}/lab-c", Host].BroughtOnBy, Is.Null);
     }
@@ -545,7 +545,7 @@ public class MarketTests
         var own = _stream.Appended.Where(a => a.TenantId != SynchroniserService.AdminFeed).ToList();
         Assert.That(own.Select(a => (a.TenantId, a.Envelope["type"]!.GetValue<string>(), a.Envelope["data"]!["event"]!.GetValue<string>())),
             Is.EqualTo(new[] { "NodeOnboardingStarted", "NodeOnboardingStarted", "NodeOnboarded", "NodeOpened", "NodeClosed", "NodeRetired" }.Select(e => (Host, "NodeChanged", e))),
-            "its account hears each change to its node by name (spec#246); the status itself is the administrators'");
+            "its account hears each change to its node by name (Windlet.Ui#136); the status itself is the administrators'");
         Assert.That(own.All(a => a.Envelope["windletnode"] is null && a.Envelope["data"]!.AsObject().Count == 2), Is.True, "never addressed to the node, never more than its name and the change");
         Assert.That(_stream.Positions, Has.Count.EqualTo(6), "one append per event, its NodeStatusChanged with it");
         Assert.That(ToldAdmin("NodeStatusChanged").Select(t => (t.Envelope["data"]!["node_id"]!.GetValue<string>(), t.Envelope["data"]!["node"]!.GetValue<string>(), t.Envelope["data"]!["status"]!.GetValue<string>())),
@@ -903,7 +903,7 @@ public class MarketTests
         Assert.Multiple(() =>
         {
             Assert.That(Order.PricePerSecond, Is.EqualTo((double?)0.00008), "the fact keeps the offer's price");
-            Assert.That(receipt["price_per_second"]!.GetValue<double>(), Is.Zero, "spec#293: its own node costs it nothing");
+            Assert.That(receipt["price_per_second"]!.GetValue<double>(), Is.Zero, "Windlet.Ui#173: its own node costs it nothing");
             Assert.That(receipt["accepted"]![0]!["price_per_second"]!.GetValue<double>(), Is.Zero);
         });
     }

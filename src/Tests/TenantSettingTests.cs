@@ -7,7 +7,7 @@ using Windlet.Synchroniser.Tests.Fakes;
 namespace Windlet.Synchroniser.Tests;
 
 /// <summary>
-/// An account's own settings (spec#148 decision 9, spec#134's automatic node upgrades first): one document per setting in the
+/// An account's own settings (Windlet.Ui#47 decision 9, Windlet.Ui#34's automatic node upgrades first): one document per setting in the
 /// account's partition, the latest value its person or agent set, and the account told once it is searchable.
 /// </summary>
 public class TenantSettingTests
@@ -81,7 +81,7 @@ public class TenantSettingTests
         var told = changes.Appended.Single(c => c.TenantId == SynchroniserService.AdminFeed);
         Assert.Multiple(() =>
         {
-            Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AccountSettingSet"), "spec#148 slice 2");
+            Assert.That(told.Envelope["type"]!.GetValue<string>(), Is.EqualTo("AccountSettingSet"), "Windlet.Ui#47 slice 2");
             Assert.That(told.TenantId, Is.EqualTo(SynchroniserService.AdminFeed));
             Assert.That(told.Envelope["data"]!["account"]!.GetValue<string>(), Is.EqualTo(Tenant));
             Assert.That(told.Envelope["data"]!["name"]!.GetValue<string>(), Is.EqualTo("registry.quota_bytes"));
@@ -121,7 +121,7 @@ public class TenantSettingTests
         Assert.That(changes.Appended.Where(c => c.TenantId == SynchroniserService.AdminFeed), Is.Empty, "node.upgrades is the account's own, even sent on an administrator's behalf");
         Assert.That(changes.Appended.Select(c => (c.TenantId, c.Envelope["type"]!.GetValue<string>(), c.Envelope["data"]!["event"]!.GetValue<string>())),
             Is.EqualTo(new[] { (Tenant, "AccountChanged", "TenantSettingSet"), (Tenant, "AccountChanged", "TenantSettingSet") }),
-            "the account's page and agents hear each setting it holds move (spec#246)");
+            "the account's page and agents hear each setting it holds move (Windlet.Ui#136)");
     }
 
     [Test]

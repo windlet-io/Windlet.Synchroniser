@@ -50,7 +50,7 @@ public static class DocTypes
     /// folded from ManagingAccount. Only the edge reads it, and it serves the hint alone; no key held has no document.
     /// </summary>
     public const string ModelKey = "ModelKey";
-    /// <summary>An account's cash (spec#203): id = <c>cash</c>, in its partition, folded from Windlet.Accounting's Funding stream. An account that never held any has no document.</summary>
+    /// <summary>An account's cash (Windlet.Ui#96): id = <c>cash</c>, in its partition, folded from Windlet.Accounting's Funding stream. An account that never held any has no document.</summary>
     public const string Cash = "Cash";
     /// <summary>One fact of an account's cash (get-cash-history): id = <c>cash:</c>, its type and what it is for, in the account's partition.</summary>
     public const string CashFact = "CashFact";
@@ -160,7 +160,7 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>AdminRegistration and Administrator: the administrator's id.</summary>
     public string? AdminId { get; set; }
 
-    // ── Cash and CashFact (the account's partition, in whole millionths of the menu's currency, never a double, spec#203) ──
+    // ── Cash and CashFact (the account's partition, in whole millionths of the menu's currency, never a double, Windlet.Ui#96) ──
     /// <summary>Cash: what the facts add up to. CashFact: what that fact left it at.</summary>
     public long? CashBalance { get; set; }
     /// <summary>Cash: the store's position of the last fact it added, so what a start replays over this index adds nothing.</summary>
@@ -223,14 +223,14 @@ public class PlatformDoc : IPartitionedDocument
     public string? Cloud { get; set; }
     /// <summary>The size from the menu the order names; the hardware never appears on an order.</summary>
     public string? Size { get; set; }
-    /// <summary>The offer's or the filter's id an order by an offer or a filter asked for (spec#252); null on an order by size.</summary>
+    /// <summary>The offer's or the filter's id an order by an offer or a filter asked for (Windlet.Ui#141); null on an order by size.</summary>
     public string? Asked { get; set; }
     /// <summary>
     /// The offers it accepts, each at its price per second when it was queued, as JSON: <c>[{"offer","model","price_per_second","device_names"}]</c>;
-    /// null on an order by size. The device names are what market-pm places it by (spec#253) and never reach a receipt.
+    /// null on an order by size. The device names are what market-pm places it by (Windlet.Ui#142) and never reach a receipt.
     /// </summary>
     public string? AcceptedJson { get; set; }
-    /// <summary>The accepted offer an order by an offer or a filter was placed as (spec#253); null until it is, and on an order by size.</summary>
+    /// <summary>The accepted offer an order by an offer or a filter was placed as (Windlet.Ui#142); null until it is, and on an order by size.</summary>
     public string? Offer { get; set; }
     /// <summary>That offer's model's display name, as get-menu shows it.</summary>
     public string? Model { get; set; }
@@ -257,7 +257,7 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
     /// <summary>
-    /// The order's end, metered (spec#201): the whole seconds it ran, those billed, the amount billed in whole millionths of its
+    /// The order's end, metered (Windlet.Ui#94): the whole seconds it ran, those billed, the amount billed in whole millionths of its
     /// currency, and what ended it (job, client or node). Null on an order that ended before metering, which a bill works out as before.
     /// </summary>
     public long? MeteredSeconds { get; set; }
@@ -265,7 +265,7 @@ public class PlatformDoc : IPartitionedDocument
     public long? BilledMillionths { get; set; }
     public string? MeteredCause { get; set; }
     /// <summary>
-    /// The cash drawn from the ordering account for the order (spec#203, CashDrawnV1 of kind compute), in whole millionths of its currency,
+    /// The cash drawn from the ordering account for the order (Windlet.Ui#96, CashDrawnV1 of kind compute), in whole millionths of its currency,
     /// set (never added) so a replay changes nothing. Null on an order nothing was drawn for.
     /// </summary>
     public long? DrawnMillionths { get; set; }
@@ -289,17 +289,17 @@ public class PlatformDoc : IPartitionedDocument
     public string? ComputeApi { get; set; }
     public string? ComputeVersion { get; set; }
     public long? HostMemoryBytes { get; set; }
-    /// <summary>Order: who placed it, as the edge read the credential. PlatformSetting: who set it, the event's sender (spec#149).</summary>
+    /// <summary>Order: who placed it, as the edge read the credential. PlatformSetting: who set it, the event's sender (Windlet.Ui#48).</summary>
     public string? SenderId { get; set; }
     public string? SenderKind { get; set; }
-    /// <summary>Order: the agent key it was placed with, its id on the account and its label (spec#311); null for a person's, or one taken before.</summary>
+    /// <summary>Order: the agent key it was placed with, its id on the account and its label (Windlet.Ui#184); null for a person's, or one taken before.</summary>
     public string? SenderKey { get; set; }
     public string? SenderKeyLabel { get; set; }
     /// <summary>The disk the order keeps on its node, fixed with the size (null on an order taken before disks were asked).</summary>
     public long? DiskBytes { get; set; }
     /// <summary>The order's image's layers as the platform's registry holds them, written by the edge (null when the image is elsewhere): what market-pm holds a node's image bound to.</summary>
     public long? ImageBytes { get; set; }
-    /// <summary>Order: the least image a node must be able to pull to be given it, and the least speed its link measured (spec#287), as its size held them when it was taken; null when it had none.</summary>
+    /// <summary>Order: the least image a node must be able to pull to be given it, and the least speed its link measured (Windlet.Ui#167), as its size held them when it was taken; null when it had none.</summary>
     public long? ImageRoomFloorBytes { get; set; }
     public long? DownloadFloorBytesPerSecond { get; set; }
     /// <summary>What the order asked to reach (sites; null for no network at all): the node it is placed on must offer it.</summary>
@@ -333,12 +333,12 @@ public class PlatformDoc : IPartitionedDocument
     public string? OutputState { get; set; }
     public long? OutputBytes { get; set; }
     public int? OutputFileCount { get; set; }
-    /// <summary>The archive's name under orders/&lt;order&gt;/: output.tar (spec#389), whose files say where each begins, or output.tar.gz, null for one stored before it was told.</summary>
+    /// <summary>The archive's name under orders/&lt;order&gt;/: output.tar (Windlet.Ui#247), whose files say where each begins, or output.tar.gz, null for one stored before it was told.</summary>
     public string? OutputArchive { get; set; }
     /// <summary>The archive's files as the node listed them, at most 1,000 (a JSON array of path, bytes and, in an output.tar, offset).</summary>
     public string? OutputFilesJson { get; set; }
     public bool? OutputFilesTruncated { get; set; }
-    /// <summary>The names people gave files of the output (spec#394), a JSON array of path and name in path order; null when none is named.</summary>
+    /// <summary>The names people gave files of the output (Windlet.Ui#252), a JSON array of path and name in path order; null when none is named.</summary>
     public string? OutputNamesJson { get; set; }
     public int? OutputSeconds { get; set; }
     public string? OutputReason { get; set; }
@@ -347,7 +347,7 @@ public class PlatformDoc : IPartitionedDocument
     public long? ObjectBytes { get; set; }
     public string? ObjectUpload { get; set; }
     public DateTime? StoredAt { get; set; }
-    /// <summary>StorageObject, and an Order's output: its own value of how long it is kept (spec#390), days from when it was stored (0 until deleted) or a moment; neither, the account's or the platform's storage.keep_days, which the edge reads.</summary>
+    /// <summary>StorageObject, and an Order's output: its own value of how long it is kept (Windlet.Ui#248), days from when it was stored (0 until deleted) or a moment; neither, the account's or the platform's storage.keep_days, which the edge reads.</summary>
     public int? KeepDays { get; set; }
     public DateTime? KeepUntil { get; set; }
     /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>
@@ -363,12 +363,12 @@ public class PlatformDoc : IPartitionedDocument
     // account has none until it is closed or retired. ExpiresAt is its onboarding token's while it is onboarding.
     /// <summary>The onboarding token's hash, while the node is onboarding: never the token.</summary>
     public string? TokenHash { get; set; }
-    /// <summary>The person whose session or agent sent onboard-node first (its sender-id, spec#360): a workspace's member manages the nodes they brought on.
+    /// <summary>The person whose session or agent sent onboard-node first (its sender-id, Windlet.Ui#223): a workspace's member manages the nodes they brought on.
     /// Null for a node registered by its operator, brought on by an administrator, or onboarded before it was kept.</summary>
     public string? BroughtOnBy { get; set; }
     public DateTime? OnboardedAt { get; set; }
     public DateTime? RetiredAt { get; set; }
-    /// <summary>Since when the node has been open with nothing to run (NodeIdledV1, spec#333); null once that ended, or it was
+    /// <summary>Since when the node has been open with nothing to run (NodeIdledV1, Windlet.Ui#204); null once that ended, or it was
     /// closed, retired or no longer up.</summary>
     public DateTime? IdleSince { get; set; }
 }
