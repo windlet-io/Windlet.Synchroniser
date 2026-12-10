@@ -112,8 +112,8 @@ fold of an order that tells no fact of its own (`InputsResolvedV1`, `OutputListe
 the ordering account `OrderChanged` (`order`, `event`, correlated by the order), so its order page and its agent re-read
 get-order. An agent's registration approved, denied or claimed tells the account that decided `RegistrationChanged` (`status`,
 `agent`, the label it gave itself, and `event`, correlated by the account; never the registration's id, its device code, nor the
-code it showed), so the approving page sees the agent take its key; an object stored or deleted, or an object's or an output's own keep set (Windlet.Ui#248), tells the account
-`StorageChanged` (`event`, correlated by the account; never the object's key), so its agent re-reads get-storage. A message on
+code it showed), so the approving page sees the agent take its key; an object stored or deleted, or an object's or an output's own keep set (Windlet.Ui#248), or a model's tag added or taken off or its name set (`ModelTagAdded`, `ModelTagRemoved`, `ModelNameSet`, Windlet.Ui#276), tells the account
+`StorageChanged` (`event`, correlated by the account; never the object's key nor the model), so its agent re-reads get-storage or get-models. A message on
 the support thread is told as `FeedbackSubmitted` (the person's) or `SupportReplyPosted` (ours), `message_id` and `author`,
 correlated by the message, to the account and, with `account` added, to the admin feed; never its words. What came of an
 answer's email (`SupportReplyEmailed`, `SupportReplyEmailRejected`: `account`, `message_id`, `email`) and a closed account's
