@@ -340,6 +340,9 @@ public class PlatformDoc : IPartitionedDocument
     public bool? OutputFilesTruncated { get; set; }
     /// <summary>The names people gave files of the output (Windlet.Ui#252), a JSON array of path and name in path order; null when none is named.</summary>
     public string? OutputNamesJson { get; set; }
+    /// <summary>The results set on the order (Windlet.Ui#271): the size of the results.md stored beside its output, counted in the account's storage, and when; null when none is set.</summary>
+    public long? ResultsBytes { get; set; }
+    public DateTime? ResultsSetAt { get; set; }
     public int? OutputSeconds { get; set; }
     public string? OutputReason { get; set; }
     public DateTime? OutputAt { get; set; }

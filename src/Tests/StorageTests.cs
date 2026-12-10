@@ -385,6 +385,27 @@ public class StorageTests
     }
 
     [Test]
+    public void Results_set_on_an_order_are_its_bytes_and_when_told_as_OrderChanged_and_StorageChanged_and_cleared_to_none()
+    {
+        Run();
+        Send(new OrderResultsSetV1 { Bytes = 2048, SetAt = T0.AddSeconds(40) }, OrderId, Orderer, T0.AddSeconds(40));
+        Assert.That((Order.ResultsBytes, Order.ResultsSetAt), Is.EqualTo(((long?)2048, (DateTime?)T0.AddSeconds(40))));
+        Assert.That(Told("OrderChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OrderResultsSet"));
+        Assert.That(Told("StorageChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OrderResultsSet"));
+
+        Send(new OrderResultsSetV1 { Bytes = 0, SetAt = T0.AddSeconds(41) }, OrderId, Orderer, T0.AddSeconds(41));
+        Assert.That((Order.ResultsBytes, Order.ResultsSetAt), Is.EqualTo(((long?)null, (DateTime?)null)));
+    }
+
+    [Test]
+    public void Results_set_for_an_order_never_declared_make_no_order_and_tell_nothing()
+    {
+        Send(new OrderResultsSetV1 { Bytes = 2048, SetAt = T0 }, OrderId, Orderer);
+        Assert.That(_store.OfType(DocTypes.Order), Is.Empty);
+        Assert.That(_stream.Appended, Is.Empty);
+    }
+
+    [Test]
     public void A_file_named_for_an_order_never_declared_makes_no_order_and_tells_nothing()
     {
         Send(new OutputFileNamedV1 { Path = "model.safetensors", Name = "llama-ft", NamedAt = T0 }, OrderId, Orderer);

@@ -576,6 +576,22 @@ public partial class SynchroniserService
         _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OutputFileNamedV1)), StorageChangedOn(account, nameof(Market.OutputFileNamedV1), doc.Applies), .. TellOrder(doc, nameof(Market.OutputFileNamedV1))]);
     }
 
+    /// <summary>Results set on the order or (0 bytes) cleared (Windlet.Ui#271): their size and when, told as OrderChanged, so its page reads them again, and as StorageChanged, since they count in the account's storage.</summary>
+    private void HandleOrderResultsSetV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.OrderResultsSetV1), out var doc)) return;
+        var e = data.ToEvent<Market.OrderResultsSetV1>();
+        var at = At(e.SetAt, ctx);
+        doc.ResultsBytes = e.Bytes > 0 ? e.Bytes : null;
+        doc.ResultsSetAt = e.Bytes > 0 ? at : null;
+        doc.Applies = at;
+        Indexer.Index(doc, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OrderResultsSetV1)), StorageChangedOn(account, nameof(Market.OrderResultsSetV1), doc.Applies), .. TellOrder(doc, nameof(Market.OrderResultsSetV1))]);
+    }
+
     private void HandleOutputExpiredV1(JsonElement data, JsonElement metadata) =>
         FoldOrder<Market.OutputExpiredV1>(data, metadata, (doc, e, ctx) =>
         {

@@ -398,6 +398,13 @@ public class OutputFileNamedV1
     public DateTime NamedAt { get; set; }
 }
 
+/// <summary>Results a person or their agent set on an ended order (Windlet.Ui#271), a results.md of Bytes stored beside its output; Bytes 0 clears them.</summary>
+public class OrderResultsSetV1
+{
+    public long Bytes { get; set; }
+    public DateTime SetAt { get; set; }
+}
+
 /// <summary>The platform deleted the stored output once it was kept as long as it was to be (Windlet.Ui#248): forgotten, with the reason.</summary>
 public class OutputExpiredV1
 {
