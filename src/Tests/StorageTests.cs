@@ -457,4 +457,31 @@ public class StorageTests
         Send(new ObjectKeepSetV1 { Key = "data/none.csv", Days = 3, SetAt = T0.AddSeconds(3) }, Orderer, Orderer, T0.AddSeconds(3));
         Assert.That(_store.OfType(DocTypes.StorageObject).ToList(), Has.Count.EqualTo(1), "never a document for an object it never stored");
     }
+
+    private PlatformDoc? ModelDoc(string model) => _store.OfType(DocTypes.Model).SingleOrDefault(d => d.Name == model);
+
+    [Test]
+    public void A_models_tags_and_name_are_on_its_document_and_a_fact_for_another_anchor_starts_it_again()
+    {
+        const string model = "models/synion/x/";
+        Send(new ModelTagAddedV1 { Model = model, Anchor = "up1", Tag = "v5", AddedAt = T0 }, Orderer, Orderer);
+        Send(new ModelTagAddedV1 { Model = model, Anchor = "up1", Tag = "synion", AddedAt = T0.AddSeconds(1) }, Orderer, Orderer, T0.AddSeconds(1));
+        Send(new ModelNameSetV1 { Model = model, Anchor = "up1", Name = "Full 154", SetAt = T0.AddSeconds(2) }, Orderer, Orderer, T0.AddSeconds(2));
+        var doc = ModelDoc(model)!;
+        Assert.That((doc.Id, doc.ModelAnchor, doc.ModelTagsJson, doc.ModelName, doc.ModelNamed), Is.EqualTo(("model:" + IdOf(model), "up1", "[\"synion\",\"v5\"]", "Full 154", (bool?)true)));
+        Assert.That(Told("StorageChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Is.EqualTo(new[] { "ModelTagAdded", "ModelTagAdded", "ModelNameSet" }));
+
+        Send(new ModelTagRemovedV1 { Model = model, Anchor = "up1", Tag = "v5", RemovedAt = T0.AddSeconds(3) }, Orderer, Orderer, T0.AddSeconds(3));
+        Send(new ModelNameSetV1 { Model = model, Anchor = "up1", Name = null, SetAt = T0.AddSeconds(4) }, Orderer, Orderer, T0.AddSeconds(4));
+        doc = ModelDoc(model)!;
+        Assert.That((doc.ModelTagsJson, doc.ModelName, doc.ModelNamed), Is.EqualTo(("[\"synion\"]", (string?)null, (bool?)true)), "given back, the name stands over one the market held");
+
+        Send(new ModelTagAddedV1 { Model = model, Anchor = "up2", Tag = "fresh", AddedAt = T0.AddSeconds(5) }, Orderer, Orderer, T0.AddSeconds(5));
+        doc = ModelDoc(model)!;
+        Assert.That((doc.ModelAnchor, doc.ModelTagsJson, doc.ModelName, doc.ModelNamed), Is.EqualTo(("up2", "[\"fresh\"]", (string?)null, (bool?)null)), "stored again, the folder is another model");
+
+        Send(new ModelTagRemovedV1 { Model = model, Anchor = "up2", Tag = "fresh", RemovedAt = T0.AddSeconds(6) }, Orderer, Orderer, T0.AddSeconds(6));
+        Assert.That(ModelDoc(model)!.ModelTagsJson, Is.Null);
+        Assert.That(_store.OfType(DocTypes.StorageObject), Is.Empty, "a model's document is never an object's");
+    }
 }

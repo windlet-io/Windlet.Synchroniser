@@ -40,6 +40,12 @@ public static class DocTypes
     /// </summary>
     public const string StorageObject = "StorageObject";
     /// <summary>
+    /// What an account said of one of its models (Windlet.Ui#276), a folder of its storage: id = <c>model:</c> and the SHA-256 of its prefix, the prefix in
+    /// Name, in the account's partition, folded from Windlet.Accounting's ManagingAccount stream. Its tags and name hold for its ModelAnchor alone, the
+    /// order or upload it was stored by: a fact for another anchor starts it again. Whether the folder is a model still is the edge's to read.
+    /// </summary>
+    public const string Model = "Model";
+    /// <summary>
     /// One of an account's own settings its person or agent set (get-settings, the node's report-readings answer): id =
     /// <c>setting:</c> and the setting's name, also in Name, in the account's partition, folded from Windlet.Accounting's
     /// ManagingAccount stream. A setting never set has no document.
@@ -350,6 +356,11 @@ public class PlatformDoc : IPartitionedDocument
     public long? ObjectBytes { get; set; }
     public string? ObjectUpload { get; set; }
     public DateTime? StoredAt { get; set; }
+    /// <summary>Model: the order or upload its facts hold for, its tags held (a JSON array, in order; null when none) and its own name, ModelNamed once one was set or given back.</summary>
+    public string? ModelAnchor { get; set; }
+    public string? ModelTagsJson { get; set; }
+    public string? ModelName { get; set; }
+    public bool? ModelNamed { get; set; }
     /// <summary>StorageObject, and an Order's output: its own value of how long it is kept (Windlet.Ui#248), days from when it was stored (0 until deleted) or a moment; neither, the account's or the platform's storage.keep_days, which the edge reads.</summary>
     public int? KeepDays { get; set; }
     public DateTime? KeepUntil { get; set; }

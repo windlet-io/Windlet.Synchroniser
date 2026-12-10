@@ -120,6 +120,9 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(ObjectStoredV1), HandleObjectStoredV1 },
         { nameof(ObjectDeletedV1), HandleObjectDeletedV1 },
         { nameof(ObjectKeepSetV1), HandleObjectKeepSetV1 },
+        { nameof(ModelTagAddedV1), (d, m) => FoldModel<ModelTagAddedV1>(d, m, e => (e.Model, e.Anchor, e.AddedAt), (doc, e) => SetTag(doc, e.Tag, true)) },
+        { nameof(ModelTagRemovedV1), (d, m) => FoldModel<ModelTagRemovedV1>(d, m, e => (e.Model, e.Anchor, e.RemovedAt), (doc, e) => SetTag(doc, e.Tag, false)) },
+        { nameof(ModelNameSetV1), (d, m) => FoldModel<ModelNameSetV1>(d, m, e => (e.Model, e.Anchor, e.SetAt), (doc, e) => (doc.ModelName, doc.ModelNamed) = (Text(e.Name), true)) },
         // ── Support: the thread on an account, one document per message ──
         { nameof(FeedbackSubmittedV1), (d, m) =>
             {
@@ -334,6 +337,33 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Index(doc, account);
         TellStorage(account, nameof(ObjectKeepSetV1), at);
     }
+
+    /// <summary>A fact of a model, folded onto its document (Windlet.Ui#276): one for another anchor than the document holds starts it again, with no tags and no name.</summary>
+    private void FoldModel<TEvent>(JsonElement data, JsonElement metadata, Func<TEvent, (string Model, string Anchor, DateTime At)> of, Action<PlatformDoc, TEvent> apply)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<TEvent>();
+        var account = AccountOf(ctx);
+        var (model, anchor, own) = of(e);
+        var at = At(own, ctx);
+        var id = ModelId(model);
+        if (!_dataReader.TryGet(id, account, out var doc) || doc.DocType != DocTypes.Model || doc.ModelAnchor != anchor)
+            doc = new PlatformDoc { Id = id, DocType = DocTypes.Model, CorrelationId = ctx.CorrelationId, TenantId = account, CreatedAt = at, Name = model, ModelAnchor = anchor };
+        apply(doc, e);
+        doc.Applies = at;
+        Indexer.Index(doc, account);
+        TellStorage(account, typeof(TEvent).Name, at);
+    }
+
+    private static void SetTag(PlatformDoc doc, string tag, bool held)
+    {
+        var tags = Flat.Parse<List<string>>(doc.ModelTagsJson) ?? [];
+        tags.Remove(tag);
+        if (held) tags.Add(tag);
+        doc.ModelTagsJson = tags.Count == 0 ? null : Flat.Json(tags.Order(StringComparer.Ordinal).ToList());
+    }
+
+    private static string ModelId(string model) => "model:" + ObjectId(model);
 
     private static string ObjectId(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
 

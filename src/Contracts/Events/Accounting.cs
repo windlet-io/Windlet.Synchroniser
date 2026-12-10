@@ -414,6 +414,33 @@ public class ObjectKeepSetV1
     public DateTime SetAt { get; set; }
 }
 
+/// <summary>One tag added to a model, a folder of the account's storage (Windlet.Ui#276), for the order or upload its Anchor names.</summary>
+public class ModelTagAddedV1
+{
+    public string Model { get; set; } = string.Empty;
+    public string Anchor { get; set; } = string.Empty;
+    public string Tag { get; set; } = string.Empty;
+    public DateTime AddedAt { get; set; }
+}
+
+/// <summary>One tag taken off a model (Windlet.Ui#276).</summary>
+public class ModelTagRemovedV1
+{
+    public string Model { get; set; } = string.Empty;
+    public string Anchor { get; set; } = string.Empty;
+    public string Tag { get; set; } = string.Empty;
+    public DateTime RemovedAt { get; set; }
+}
+
+/// <summary>A person's name for a model (Windlet.Ui#276); Name null gives it back the name made for it.</summary>
+public class ModelNameSetV1
+{
+    public string Model { get; set; } = string.Empty;
+    public string Anchor { get; set; } = string.Empty;
+    public string? Name { get; set; }
+    public DateTime SetAt { get; set; }
+}
+
 public class ObjectDeletedV1
 {
     public string Key { get; set; } = string.Empty;
