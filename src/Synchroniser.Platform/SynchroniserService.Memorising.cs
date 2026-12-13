@@ -26,16 +26,18 @@ public partial class SynchroniserService
         if (!Tenant(metadata, out var ctx, out var workspace)) return;
         var e = data.ToEvent<MemoryRememberedV1>();
         var id = MemoryDocId(e.Issue, e.MemoryId);
-        // The aggregate records a memory once: the same fact again is a replay over the index the last start left, which holds it already.
-        if (_dataReader.TryGet(id, workspace, out var held) && held.DocType == DocTypes.Memory) return;
-        Indexer.Index(new PlatformDoc
-        {
-            Id = id, DocType = DocTypes.Memory, CorrelationId = ctx.CorrelationId, TenantId = workspace, Applies = ctx.Applies, CreatedAt = ctx.Applies,
-            UpdatedAt = ctx.Applies, Status = MemoryLive, MemoryId = e.MemoryId, MemoryProject = e.Project, MemoryIssue = e.Issue, MemoryKind = e.Kind,
-            Message = e.Content, MemoryTags = e.Tags is { Count: > 0 } ? "|" + string.Join('|', e.Tags) + "|" : null,
-            MemoryChangeJson = e.Change is { Count: > 0 } ? Flat.Json(e.Change) : null, MemorySupersedes = Text(e.Supersedes),
-            SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, SenderKeyLabel = ctx.SenderKeyLabel
-        }, workspace);
+        // The aggregate records a memory once: the same fact again is a replay over the index the last start left, whose document holds what
+        // came after (superseded, or forgotten and its content gone), so it is left as it stands; its link and its telling are replayed all
+        // the same, so the facts after it relink the chain as they did, and the change stream tells it when its checkpoint is behind.
+        if (!(_dataReader.TryGet(id, workspace, out var held) && held.DocType == DocTypes.Memory))
+            Indexer.Index(new PlatformDoc
+            {
+                Id = id, DocType = DocTypes.Memory, CorrelationId = ctx.CorrelationId, TenantId = workspace, Applies = ctx.Applies, CreatedAt = ctx.Applies,
+                UpdatedAt = ctx.Applies, Status = MemoryLive, MemoryId = e.MemoryId, MemoryProject = e.Project, MemoryIssue = e.Issue, MemoryKind = e.Kind,
+                Message = e.Content, MemoryTags = e.Tags is { Count: > 0 } ? "|" + string.Join('|', e.Tags) + "|" : null,
+                MemoryChangeJson = e.Change is { Count: > 0 } ? Flat.Json(e.Change) : null, MemorySupersedes = Text(e.Supersedes),
+                SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, SenderKeyLabel = ctx.SenderKeyLabel
+            }, workspace);
         if (Text(e.Supersedes) is { } older)
             Relink(workspace, e.Issue, older, ctx.Applies, doc => doc.MemorySupersededBy = e.MemoryId);
         TellMemory(workspace, ctx, nameof(MemoryRememberedV1), e.MemoryId, e.Issue, MemoryLive);
@@ -48,6 +50,10 @@ public partial class SynchroniserService
         if (!Load(MemoryDocId(e.Issue, e.MemoryId), workspace, DocTypes.Memory, nameof(MemoryForgottenV1), out var doc)) return;
         doc.Status = MemoryForgotten;
         doc.MemoryReason = e.Reason;
+        // Retired, and maybe never meant to be written: what it said is no longer served, only that it was and why it went.
+        doc.Message = null;
+        doc.MemoryTags = null;
+        doc.MemoryChangeJson = null;
         doc.MemorySupersedes = null;
         doc.MemorySupersededBy = null;
         doc.UpdatedAt = doc.Applies = ctx.Applies;

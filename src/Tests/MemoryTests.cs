@@ -108,17 +108,49 @@ public class MemoryTests
     }
 
     [Test]
-    public void A_memory_folded_again_changes_and_tells_nothing_more_and_one_with_no_workspace_is_not_projected()
+    public void A_memory_folded_again_keeps_its_document_and_is_told_again_and_one_with_no_workspace_is_not_projected()
     {
         Send(Remembered(First));
         Send(Remembered(Second, supersedes: First), 1);
         Send(Remembered(First), 2);
         Assert.That((Memory(First).Status, Memory(First).CreatedAt), Is.EqualTo(("superseded", (DateTime?)T0)), "a replay over the index keeps what it holds");
-        Assert.That(Told, Has.Count.EqualTo(2));
+        Assert.That(Told.Select(t => t.Event), Is.EqualTo(new[] { "MemoryRemembered", "MemoryRemembered", "MemoryRemembered" }), "told again, for a stream whose checkpoint is behind");
 
         Send(Remembered("3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"), 3, tenant: null);
         Assert.That(_store.OfType(DocTypes.Memory).Count(), Is.EqualTo(2));
-        Assert.That(Told, Has.Count.EqualTo(2), "a gap tells nothing");
+        Assert.That(Told, Has.Count.EqualTo(3), "a gap tells nothing");
+    }
+
+    [Test]
+    public void A_replay_over_the_index_the_last_start_left_relinks_the_chain_as_it_was()
+    {
+        const string third = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+        void History()
+        {
+            Send(Remembered(First));
+            Send(Remembered(Second, supersedes: First), 1);
+            Send(new MemoryForgottenV1 { MemoryId = Second, Issue = Issue, Reason = "wrong", Supersedes = First }, 2);
+            Send(Remembered(third, supersedes: First), 3);
+        }
+        History();
+        var before = (Memory(First).Status, Memory(First).MemorySupersededBy, Memory(Second).Status, Memory(third).Status);
+        Assert.That(before, Is.EqualTo(("superseded", third, "forgotten", "live")));
+
+        _sut = new SynchroniserService(_store, Events.Params(_store, "Windlet.Synchroniser.Platform"), _log, _stream);
+        _sut.StartLiveProcessing();
+        History();
+        Assert.That((Memory(First).Status, Memory(First).MemorySupersededBy, Memory(Second).Status, Memory(third).Status), Is.EqualTo(before));
+        Assert.That(Memory(Second).Message, Is.Null, "a forgotten memory stays without its content");
+    }
+
+    [Test]
+    public void A_forgotten_memory_keeps_why_it_went_but_not_what_it_said()
+    {
+        Send(Remembered(First, content: "the key is sk-live-123"));
+        Send(new MemoryForgottenV1 { MemoryId = First, Issue = Issue, Reason = "a secret was written" }, 1);
+        var doc = Memory(First);
+        Assert.That((doc.Status, doc.MemoryReason, doc.Message, doc.MemoryTags, doc.MemoryChangeJson, doc.MemoryKind, doc.MemoryIssue),
+            Is.EqualTo(("forgotten", "a secret was written", (string?)null, (string?)null, (string?)null, "reasoning", Issue)));
     }
 
     [Test]
