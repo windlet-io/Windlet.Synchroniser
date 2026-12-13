@@ -918,6 +918,24 @@ public class MarketTests
     }
 
     [Test]
+    public void An_orders_name_is_kept_on_its_document_and_told_as_OrderChanged_and_a_name_for_an_order_never_declared_is_skipped()
+    {
+        Send(new OrderNamedV1 { Name = "eval full154 on blog", NamedAt = T0 }, OrderId, Orderer);
+        Assert.That(_store.TryGet(OrderId, Orderer, out _), Is.False, "no order yet");
+
+        QueueByFilter();
+        _stream.Appended.Clear();
+        Send(new OrderNamedV1 { Name = "eval full154 on blog", NamedAt = T0.AddSeconds(1) }, OrderId, Orderer, T0.AddSeconds(1));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Order.OrderName, Is.EqualTo("eval full154 on blog"));
+            Assert.That(Told("OrderChanged").Single().Envelope["data"]!.AsObject().Select(p => (p.Key, p.Value!.GetValue<string>())),
+                Is.EqualTo(new[] { ("order", OrderId), ("event", "OrderNamed") }));
+        });
+    }
+
+    [Test]
     public void An_order_by_an_offer_that_names_no_accepted_offer_is_not_projected()
     {
         Send(new JobQueuedV9 { TenantId = Orderer, Size = null!, Asked = "rtx-3090", Image = "img", MemoryBytes = 1, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0, Accepted = [] }, OrderId, Orderer);

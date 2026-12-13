@@ -390,6 +390,13 @@ public class OutputKeepSetV1
     public DateTime SetAt { get; set; }
 }
 
+/// <summary>What the order is for, in its sender's words, from run-job's Name (Windlet.Ui#281).</summary>
+public class OrderNamedV1
+{
+    public string Name { get; set; } = string.Empty;
+    public DateTime NamedAt { get; set; }
+}
+
 /// <summary>The name a person gave one file of the order's stored output (Windlet.Ui#252); a null Name gives the file back its made name.</summary>
 public class OutputFileNamedV1
 {

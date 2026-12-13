@@ -558,6 +558,19 @@ public partial class SynchroniserService
         _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OutputKeepSetV1)), StorageChangedOn(account, nameof(Market.OutputKeepSetV1), doc.Applies), .. TellOrder(doc, nameof(Market.OutputKeepSetV1))]);
     }
 
+    /// <summary>What the order is for, in its sender's words (Windlet.Ui#281): kept on its document and told as OrderChanged.</summary>
+    private void HandleOrderNamedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.OrderNamedV1), out var doc)) return;
+        var e = data.ToEvent<Market.OrderNamedV1>();
+        (doc.OrderName, doc.Applies) = (Text(e.Name), At(e.NamedAt, ctx));
+        Indexer.Index(doc, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OrderNamedV1)), .. TellOrder(doc, nameof(Market.OrderNamedV1))]);
+    }
+
     private sealed record OutputName(string Path, string Name);
 
     /// <summary>The name a person gave one file of the output, set, replaced or (no name) removed: an order with no fact of its own, told as OrderChanged, and as StorageChanged, since get-storage lists the outputs.</summary>

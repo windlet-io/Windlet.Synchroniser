@@ -370,6 +370,8 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>StorageObject, and an Order's output: its own value of how long it is kept (Windlet.Ui#248), days from when it was stored (0 until deleted) or a moment; neither, the account's or the platform's storage.keep_days, which the edge reads.</summary>
     public int? KeepDays { get; set; }
     public DateTime? KeepUntil { get; set; }
+    /// <summary>Order: what it is for, in its sender's words (OrderNamedV1, Windlet.Ui#281); null when it has none.</summary>
+    public string? OrderName { get; set; }
     /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>
     public DateTime? StoppingSince { get; set; }
 
