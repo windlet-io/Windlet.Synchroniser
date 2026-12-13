@@ -172,6 +172,10 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(MemberRoleSetV1), HandleMemberRoleSetV1 },
         { nameof(InvitationEmailedV1), HandleInvitationEmailedV1 },
         { nameof(InvitationEmailRejectedV1), HandleInvitationEmailRejectedV1 },
+        // ── Memorising (Windlet.Memorising): a workspace's memories of an issue, SynchroniserService.Memorising.cs ──
+        { nameof(Contracts.Events.Memorising.MemoryRememberedV1), HandleMemoryRememberedV1 },
+        { nameof(Contracts.Events.Memorising.MemoryForgottenV1), HandleMemoryForgottenV1 },
+        { nameof(Contracts.Events.Memorising.MemoryRefusedV1), HandleMemoryRefusedV1 },
         // ── Registering: an agent's registration, in the platform's partition until a person decides ──
         { nameof(RegistrationRequestedV1), HandleRegistrationRequestedV1 },
         { nameof(RegistrationApprovedV1), (d, m) => FoldRegistration<RegistrationApprovedV1>(d, m, DocTypes.Registration, (doc, e) => { doc.Status = "approved"; doc.TenantId = Account(e.TenantId); doc.ApprovedAt = e.ApprovedAt; }, e => e.ApprovedAt) },

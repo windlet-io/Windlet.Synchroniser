@@ -66,6 +66,12 @@ public static class DocTypes
     public const string Membership = "Membership";
     /// <summary>One invitation by email: id = the invitation's id, in the PLATFORM's partition, because its person may have no account yet.</summary>
     public const string Invitation = "Invitation";
+    /// <summary>
+    /// One memory of a workspace's issue (Windlet.Ui#277), or one remember its memories refused: id = <c>memory:</c>, the issue's key and the
+    /// MemoryId (a refusal's <c>memory-refused:</c>, the key and its attempt's hash), in the WORKSPACE's partition, folded from Windlet.Memorising.
+    /// Status live | superseded | forgotten | refused; the content in Message.
+    /// </summary>
+    public const string Memory = "Memory";
 }
 
 /// <summary>
@@ -385,4 +391,25 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>Since when the node has been open with nothing to run (NodeIdledV1, Windlet.Ui#204); null once that ended, or it was
     /// closed, retired or no longer up.</summary>
     public DateTime? IdleSince { get; set; }
+
+    // ── Memory (the workspace's partition; Status, Message for its content, CreatedAt when remembered, UpdatedAt when its status last moved) ──
+    /// <summary>The MemoryId the agent minted; a refusal's, the one its remember named.</summary>
+    public string? MemoryId { get; set; }
+    /// <summary>The platform the issue belongs to, a lowercase slug.</summary>
+    public string? MemoryProject { get; set; }
+    /// <summary>The issue's https URL, as it was sent.</summary>
+    public string? MemoryIssue { get; set; }
+    /// <summary>reasoning | dropped | review | lesson.</summary>
+    public string? MemoryKind { get; set; }
+    /// <summary>Its tags between bars, <c>|a|b|</c>, so a search matches one whole; null when none.</summary>
+    public string? MemoryTags { get; set; }
+    /// <summary>The commits and pull requests it is about: a JSON array; null when none.</summary>
+    public string? MemoryChangeJson { get; set; }
+    /// <summary>The memory it corrects, and the one that corrects it.</summary>
+    public string? MemorySupersedes { get; set; }
+    public string? MemorySupersededBy { get; set; }
+    /// <summary>Forgotten: why. Refused: the reason told back, with the field and the command it names.</summary>
+    public string? MemoryReason { get; set; }
+    public string? MemoryField { get; set; }
+    public string? MemoryCommand { get; set; }
 }
