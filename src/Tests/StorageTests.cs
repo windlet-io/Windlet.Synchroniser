@@ -322,6 +322,15 @@ public class StorageTests
     }
 
     [Test]
+    public void An_output_in_the_accounts_own_store_keeps_the_store_and_its_hash_and_one_stored_after_in_the_platforms_has_neither()
+    {
+        Run();
+        Send(new OutputsStoredV3 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1, Offset = 512 }], FileCount = 1, Seconds = 12, StoredAt = T0.AddSeconds(30), Archive = "output.tar", Store = "https://s3.team.example/models?region=us-east-1", Sha256 = new string('a', 64) }, OrderId, Orderer, T0.AddSeconds(30));
+        Assert.That((Order.OutputState, Order.OutputArchive, Order.OutputStore, Order.OutputSha256), Is.EqualTo(("stored", "output.tar", "https://s3.team.example/models?region=us-east-1", new string('a', 64))));
+        Assert.That(Told("OutputsStored").Single().Envelope["data"]!["bytes"]!.GetValue<long>(), Is.EqualTo(4096L));
+    }
+
+    [Test]
     public void An_output_stored_before_its_name_was_told_has_none()
     {
         Run();

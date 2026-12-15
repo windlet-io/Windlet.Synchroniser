@@ -347,6 +347,10 @@ public class PlatformDoc : IPartitionedDocument
     public int? OutputFileCount { get; set; }
     /// <summary>The archive's name under orders/&lt;order&gt;/: output.tar (Windlet.Ui#247), whose files say where each begins, or output.tar.gz, null for one stored before it was told.</summary>
     public string? OutputArchive { get; set; }
+    /// <summary>The account's own store its node wrote the archive to (Windlet.Ui#288), null for the platform's storage.</summary>
+    public string? OutputStore { get; set; }
+    /// <summary>With OutputStore: the archive's SHA-256, the node's word.</summary>
+    public string? OutputSha256 { get; set; }
     /// <summary>The archive's files as the node listed them, at most 1,000 (a JSON array of path, bytes and, in an output.tar, offset).</summary>
     public string? OutputFilesJson { get; set; }
     public bool? OutputFilesTruncated { get; set; }

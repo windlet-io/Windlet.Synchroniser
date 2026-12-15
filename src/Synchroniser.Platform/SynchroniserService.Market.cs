@@ -488,12 +488,16 @@ public partial class SynchroniserService
 
     private void HandleOutputsStoredV2(JsonElement data, JsonElement metadata) => FoldOutputsStored<Market.OutputsStoredV2>(data, metadata, e => e.Archive);
 
+    private void HandleOutputsStoredV3(JsonElement data, JsonElement metadata) => FoldOutputsStored<Market.OutputsStoredV3>(data, metadata, e => e.Archive);
+
     private void FoldOutputsStored<TEvent>(JsonElement data, JsonElement metadata, Func<TEvent, string?> archive) where TEvent : Market.OutputsStoredV1 =>
         FoldOrder<TEvent>(data, metadata, (doc, e, ctx) =>
         {
             var at = At(e.StoredAt, ctx);
             doc.OutputState = OutputStates.Stored;
             doc.OutputArchive = archive(e);
+            doc.OutputStore = (e as Market.OutputsStoredV3)?.Store;
+            doc.OutputSha256 = (e as Market.OutputsStoredV3)?.Sha256;
             doc.OutputBytes = e.Bytes;
             doc.OutputFileCount = e.FileCount;
             doc.OutputFilesJson = Flat.Json(e.Files ?? []);

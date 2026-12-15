@@ -366,6 +366,13 @@ public class OutputsStoredV2 : OutputsStoredV1
     public string Archive { get; set; } = string.Empty;
 }
 
+/// <summary>The order's output archive written by its node to the account's own store (Windlet.Ui#288): the store's URL and the archive's SHA-256, the node's word.</summary>
+public class OutputsStoredV3 : OutputsStoredV2
+{
+    public string Store { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+}
+
 /// <summary>Further files of an output stored as OutputsStoredV2, with where each begins.</summary>
 public class OutputListedV2 : OutputListedV1
 {
