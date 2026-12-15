@@ -258,7 +258,7 @@ public class PlatformDoc : IPartitionedDocument
     /// to stop again; an account never reads them.
     /// </summary>
     public string? AttemptsJson { get; set; }
-    /// <summary>When it was queued again after its node failed it: its deadline to be placed counts from here.</summary>
+    /// <summary>When it was queued again after its node failed it: its queue wait (market.queue_wait_seconds) counts from here.</summary>
     public DateTime? RequeuedAt { get; set; }
     public int? DeadlineSeconds { get; set; }
     /// <summary>The receipt: the size's price per second and its currency, fixed when the order was placed.</summary>
