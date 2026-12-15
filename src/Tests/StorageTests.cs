@@ -316,13 +316,14 @@ public class StorageTests
         Assert.Multiple(() =>
         {
             Assert.That((Order.OutputState, Order.OutputArchive, Order.OutputBytes), Is.EqualTo(("stored", "output.tar", (long?)4096)));
+            Assert.That((Order.OutputStore, Order.OutputSha256), Is.EqualTo(((string?)null, (string?)null)), "an output in the platform's storage names no store");
             Assert.That(JsonNode.Parse(Order.OutputFilesJson!)!.AsArray().Select(f => (f!["Path"]!.GetValue<string>(), f["Offset"]!.GetValue<long>())), Is.EqualTo(new[] { ("a", 512L), ("b", 1536L) }));
             Assert.That(Told("OrderChanged").Select(t => t.Envelope["data"]!["event"]!.GetValue<string>()), Does.Contain("OutputListed"));
         });
     }
 
     [Test]
-    public void An_output_in_the_accounts_own_store_keeps_the_store_and_its_hash_and_one_stored_after_in_the_platforms_has_neither()
+    public void An_output_in_the_accounts_own_store_keeps_the_store_and_its_hash()
     {
         Run();
         Send(new OutputsStoredV3 { Bytes = 4096, Files = [new OutputFile { Path = "a", Bytes = 1, Offset = 512 }], FileCount = 1, Seconds = 12, StoredAt = T0.AddSeconds(30), Archive = "output.tar", Store = "https://s3.team.example/models?region=us-east-1", Sha256 = new string('a', 64) }, OrderId, Orderer, T0.AddSeconds(30));
