@@ -480,16 +480,20 @@ public partial class SynchroniserService
             doc.OutputState = OutputStates.Pending;
     }
 
-    private void HandleInputsResolvedV1(JsonElement data, JsonElement metadata)
+    private void HandleInputsResolvedV1(JsonElement data, JsonElement metadata) => FoldInputsResolved<Market.InputsResolvedV1>(data, metadata);
+
+    private void HandleInputsResolvedV2(JsonElement data, JsonElement metadata) => FoldInputsResolved<Market.InputsResolvedV2>(data, metadata);
+
+    private void FoldInputsResolved<T>(JsonElement data, JsonElement metadata) where T : Market.InputsResolvedV1
     {
         var ctx = EventContext.From(metadata);
         var account = AccountOf(ctx);
-        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.InputsResolvedV1), out var doc)) return;
-        var e = data.ToEvent<Market.InputsResolvedV1>();
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, typeof(T).Name, out var doc)) return;
+        var e = data.ToEvent<T>();
         doc.ResolvedInputsJson = Flat.Json(e.Inputs ?? []);
         doc.Applies = At(e.ResolvedAt, ctx);
         Indexer.Index(doc, account);
-        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.InputsResolvedV1)), .. TellOrder(doc, nameof(Market.InputsResolvedV1))]);
+        _changes.Append(Recorded, [OrderChangedOn(doc, typeof(T).Name), .. TellOrder(doc, typeof(T).Name)]);
     }
 
     private void HandleOutputsStoredV1(JsonElement data, JsonElement metadata) => FoldOutputsStored<Market.OutputsStoredV1>(data, metadata, _ => null);

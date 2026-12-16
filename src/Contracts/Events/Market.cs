@@ -330,6 +330,8 @@ public class ResolvedInput
 {
     public string Key { get; set; } = string.Empty;
     public long Bytes { get; set; }
+    /// <summary>On InputsResolvedV2: the account's own store the input is read from (Windlet.Ui#288), null for the platform's storage.</summary>
+    public string? Store { get; set; }
 }
 
 public class OutputFile
@@ -346,6 +348,9 @@ public class InputsResolvedV1
     public List<ResolvedInput>? Inputs { get; set; }
     public DateTime ResolvedAt { get; set; }
 }
+
+/// <summary>The same, each input naming the account's own store it is read from, if any (Windlet.Ui#288).</summary>
+public class InputsResolvedV2 : InputsResolvedV1;
 
 /// <summary>The order's output archive is stored: its size and its first files.</summary>
 public class OutputsStoredV1

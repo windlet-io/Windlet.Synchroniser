@@ -65,6 +65,17 @@ public class StorageTests
     }
 
     [Test]
+    public void Inputs_read_from_the_accounts_own_store_are_held_with_their_store()
+    {
+        const string store = "azure-blob:https://teamacct.blob.core.windows.net/runs/windlet";
+        Queue(inputs: ["store:data/train.csv"]);
+        Send(new InputsResolvedV2 { Inputs = [new ResolvedInput { Key = "data/train.csv", Bytes = 0, Store = store }], ResolvedAt = T0 }, OrderId, Orderer);
+
+        var input = JsonNode.Parse(Order.ResolvedInputsJson!)!.AsArray().Single()!;
+        Assert.That((input["Key"]!.GetValue<string>(), input["Store"]!.GetValue<string>()), Is.EqualTo(("data/train.csv", store)));
+    }
+
+    [Test]
     public void An_order_holds_its_disk_its_inputs_as_named_and_as_resolved_and_the_resolution_is_never_told_on_the_account_stream()
     {
         Queue(inputs: ["data/", "orders/6c1d7b8f-2e3a-4f4b-8c9d-8e7f6a5b4c3d/"]);

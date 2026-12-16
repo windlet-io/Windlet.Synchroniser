@@ -217,6 +217,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.JobPlacedV2), HandleJobPlacedV2 },
         { nameof(Market.JobPlacedV3), HandleJobPlacedV3 },
         { nameof(Market.InputsResolvedV1), HandleInputsResolvedV1 },
+        { nameof(Market.InputsResolvedV2), HandleInputsResolvedV2 },
         { nameof(Market.OutputsStoredV1), HandleOutputsStoredV1 },
         { nameof(Market.OutputListedV1), HandleOutputListedV1 },
         { nameof(Market.OutputsStoredV2), HandleOutputsStoredV2 },
