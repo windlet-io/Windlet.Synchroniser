@@ -279,8 +279,8 @@ public partial class SynchroniserService
                 doc.LandedBytes = (doc.LandedBytes ?? 0) + e.Bytes;
                 doc.LandedPosition = (long?)position?.CommitPosition ?? doc.LandedPosition;
                 doc.LandedPreparePosition = (long?)position?.PreparePosition ?? doc.LandedPreparePosition;
+                doc.LandedStore ??= store;
             }
-            if (store is not null) doc.LandedStore = store;
             return ("ResultLanded", new JsonObject
             {
                 ["job"] = doc.Id, ["order"] = doc.Id, ["name"] = e.Name, ["bytes"] = e.Bytes, ["sha256"] = e.Sha256,
