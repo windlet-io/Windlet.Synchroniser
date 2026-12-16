@@ -163,6 +163,8 @@ public class StorageTests
         Assert.That((Order.LandedCount, Order.LandedBytes, Order.LandedStore), Is.EqualTo(((int?)1, (long?)10, store)));
         var data = Told("ResultLanded").Single().Envelope["data"]!;
         Assert.That((data["store"]!.GetValue<string>(), data["key"]), Is.EqualTo((store, (JsonNode?)null)), "the team's store, and no key of the platform's storage");
+        var admin = _stream.Appended.Single(a => a.TenantId == SynchroniserService.AdminFeed && a.Envelope["type"]!.GetValue<string>() == "ResultLanded").Envelope["data"]!.AsObject();
+        Assert.That(admin.Select(p => p.Key).Intersect(["name", "key", "sha256", "store"]), Is.Empty, "an administrator hears that a file landed, and nothing of which or where");
     }
 
     [Test]

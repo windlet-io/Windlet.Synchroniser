@@ -742,6 +742,7 @@ public partial class SynchroniserService
         data.Remove("name");
         data.Remove("key");
         data.Remove("sha256");
+        data.Remove("store");
         data["account"] = order.TenantId;
         if (order.NodeId is { Length: > 0 } nodeId) data["node_id"] = nodeId;
         return data;
