@@ -152,6 +152,20 @@ public class StorageTests
     }
 
     [Test]
+    public void A_file_landed_in_the_accounts_own_store_keeps_the_store_on_the_order_and_is_told_with_it_and_no_key()
+    {
+        Send(new JobQueuedV8
+        {
+            TenantId = Orderer, Size = "small", Image = "img", DiskBytes = 1000, MemoryBytes = 1, ComputeApi = "cuda", PricePerSecond = 0.1, Currency = "EUR", QueuedAt = T0, Land = true
+        }, OrderId, Orderer);
+        const string store = "azure-blob:https://teamacct.blob.core.windows.net/runs";
+        Send(new ResultLandedV2 { Name = "model.bin", Bytes = 10, Sha256 = "ab", Store = store, LandedAt = T0.AddSeconds(5) }, OrderId, Orderer, T0.AddSeconds(5));
+        Assert.That((Order.LandedCount, Order.LandedBytes, Order.LandedStore), Is.EqualTo(((int?)1, (long?)10, store)));
+        var data = Told("ResultLanded").Single().Envelope["data"]!;
+        Assert.That((data["store"]!.GetValue<string>(), data["key"]), Is.EqualTo((store, (JsonNode?)null)), "the team's store, and no key of the platform's storage");
+    }
+
+    [Test]
     public void A_file_delivered_again_adds_nothing_and_a_start_that_replays_the_order_counts_each_once()
     {
         void Queued() => Send(new JobQueuedV8

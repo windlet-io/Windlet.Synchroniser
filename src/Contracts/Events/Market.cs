@@ -305,6 +305,12 @@ public class ResultLandedV1
     public DateTime LandedAt { get; set; }
 }
 
+/// <summary>A file of /land written by its node to the account's own store (Windlet.Ui#288): the store's URL; its size and SHA-256 are the node's word.</summary>
+public class ResultLandedV2 : ResultLandedV1
+{
+    public string Store { get; set; } = string.Empty;
+}
+
 /// <summary>The market placed the order, with the disk the order keeps on the node.</summary>
 public class JobPlacedV2 : JobPlacedV1
 {

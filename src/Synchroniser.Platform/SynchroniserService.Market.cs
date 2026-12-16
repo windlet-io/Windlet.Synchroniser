@@ -261,11 +261,17 @@ public partial class SynchroniserService
     /// <summary>
     /// A file of /land is stored: its account hears which and what the order has landed so far, and its node's host hears nothing, as nothing of
     /// a result is theirs. It stands whatever the order's phase. The order keeps the store's position of the last file it added, so one delivered
-    /// again adds nothing, as a Cash document does.
+    /// again adds nothing, as a Cash document does. One in the account's own store (V2) keeps the store on the order, and is told with it in
+    /// place of a key of the platform's storage.
     /// </summary>
-    private void HandleResultLandedV1(JsonElement data, JsonElement metadata) =>
-        FoldOrder<Market.ResultLandedV1>(data, metadata, (doc, e, ctx) =>
+    private void HandleResultLandedV1(JsonElement data, JsonElement metadata) => FoldResultLanded<Market.ResultLandedV1>(data, metadata);
+
+    private void HandleResultLandedV2(JsonElement data, JsonElement metadata) => FoldResultLanded<Market.ResultLandedV2>(data, metadata);
+
+    private void FoldResultLanded<T>(JsonElement data, JsonElement metadata) where T : Market.ResultLandedV1 =>
+        FoldOrder<T>(data, metadata, (doc, e, ctx) =>
         {
+            var store = (e as Market.ResultLandedV2)?.Store;
             var position = Recorded;
             if (position is not { } here || doc is not { LandedPosition: { } commit, LandedPreparePosition: { } prepare } || new Position((ulong)commit, (ulong)prepare) < here)
             {
@@ -274,9 +280,11 @@ public partial class SynchroniserService
                 doc.LandedPosition = (long?)position?.CommitPosition ?? doc.LandedPosition;
                 doc.LandedPreparePosition = (long?)position?.PreparePosition ?? doc.LandedPreparePosition;
             }
+            if (store is not null) doc.LandedStore = store;
             return ("ResultLanded", new JsonObject
             {
-                ["job"] = doc.Id, ["order"] = doc.Id, ["name"] = e.Name, ["bytes"] = e.Bytes, ["sha256"] = e.Sha256, ["key"] = $"landed/{doc.Id}/{e.Name}",
+                ["job"] = doc.Id, ["order"] = doc.Id, ["name"] = e.Name, ["bytes"] = e.Bytes, ["sha256"] = e.Sha256,
+                ["key"] = store is null ? $"landed/{doc.Id}/{e.Name}" : null, ["store"] = store,
                 ["landed_count"] = doc.LandedCount, ["landed_bytes"] = doc.LandedBytes
             }, At(e.LandedAt, ctx));
         }, toNode: false);

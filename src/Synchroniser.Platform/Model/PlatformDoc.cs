@@ -329,6 +329,8 @@ public class PlatformDoc : IPartitionedDocument
     /// <summary>What its job exited with, from its node's JobFinished. Null: it did not finish, or its node said none.</summary>
     public int? ExitCode { get; set; }
     public long? LandedBytes { get; set; }
+    /// <summary>The account's own store its node wrote the files of /land to (Windlet.Ui#288), null for the platform's storage.</summary>
+    public string? LandedStore { get; set; }
     /// <summary>Order: the store's position of the last file it added, so one delivered again adds nothing.</summary>
     public long? LandedPosition { get; set; }
     public long? LandedPreparePosition { get; set; }
