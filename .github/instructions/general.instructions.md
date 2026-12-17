@@ -17,7 +17,7 @@ repository's own that it holds every change to, and what its reviewer reads with
   from the stream's own checkpoint (`windlet-changes-position`, moved only once the broker holds the event), never "live
   only": what a node
   must act on is addressed to it, and another account's node is opaque to the orderer (no node name, no device, the
-  source `best-peer`). Each fact is told once more to the reserved tenant `admin-001` (the admin feed), with the ordering
+  source `windlet-node`). Each fact is told once more to the reserved tenant `admin-001` (the admin feed), with the ordering
   account and the node's id added and never the order's args; no account's id is ever `admin-001`. A change to the account
   itself is told to it as `AccountChanged` (the event's name, unversioned, and when, never its data), never a `price.` setting,
   a change to one of its nodes but its state as `NodeChanged` (the node's name and the event's name, never its key), and a

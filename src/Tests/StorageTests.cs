@@ -52,7 +52,7 @@ public class StorageTests
 
     private void Fact(string type, string id, JsonObject? data = null, int seconds = 5)
     {
-        var fact = new JsonObject { ["specversion"] = "1.0", ["id"] = id, ["source"] = "best-peer/lab-a", ["type"] = type, ["data"] = data ?? new JsonObject { ["job"] = "job-7", ["peer"] = "lab-a" } };
+        var fact = new JsonObject { ["specversion"] = "1.0", ["id"] = id, ["source"] = "windlet-node/lab-a", ["type"] = type, ["data"] = data ?? new JsonObject { ["job"] = "job-7", ["peer"] = "lab-a" } };
         Send(new NodeFactReportedV1 { NodeId = NodeId, FactId = id, FactType = type, Fact = fact.ToJsonString(), ReportedAt = T0.AddSeconds(seconds) }, OrderId, Orderer, T0.AddSeconds(seconds));
     }
 

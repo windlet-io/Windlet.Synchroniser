@@ -45,7 +45,7 @@ public class JobStoppingV1
     public DateTime AskedAt { get; set; }
 }
 
-/// <summary>A fact the node that runs the order told (best-peer's CloudEvent, verbatim as JSON), once per fact id.</summary>
+/// <summary>A fact the node that runs the order told (windlet-node's CloudEvent, verbatim as JSON), once per fact id.</summary>
 public class NodeFactReportedV1
 {
     public string NodeId { get; set; } = string.Empty;

@@ -281,7 +281,7 @@ public class PlatformDoc : IPartitionedDocument
     /// set (never added) so a replay changes nothing. Null on an order nothing was drawn for.
     /// </summary>
     public long? DrawnMillionths { get; set; }
-    /// <summary>best-peer's job id once the node started it.</summary>
+    /// <summary>windlet-node's job id once the node started it.</summary>
     public string? Job { get; set; }
     /// <summary>The node it was placed on, by id (names are per account): get-node searches the orders on a node across partitions with it.</summary>
     public string? NodeId { get; set; }

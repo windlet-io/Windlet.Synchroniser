@@ -56,7 +56,7 @@ public class MarketTests
 
     private void Fact(string type, string id, JsonObject? data = null, DateTime? at = null)
     {
-        var fact = new JsonObject { ["specversion"] = "1.0", ["id"] = id, ["source"] = "best-peer/lab-a", ["type"] = type, ["data"] = data ?? new JsonObject { ["job"] = "job-7", ["peer"] = "lab-a" } };
+        var fact = new JsonObject { ["specversion"] = "1.0", ["id"] = id, ["source"] = "windlet-node/lab-a", ["type"] = type, ["data"] = data ?? new JsonObject { ["job"] = "job-7", ["peer"] = "lab-a" } };
         Send(new NodeFactReportedV1 { NodeId = NodeId, FactId = id, FactType = type, Fact = fact.ToJsonString(), ReportedAt = at ?? T0.AddSeconds(5) }, OrderId, Orderer, at ?? T0.AddSeconds(5));
     }
 
@@ -342,7 +342,7 @@ public class MarketTests
         Assert.Multiple(() =>
         {
             Assert.That(tenant, Is.EqualTo(Orderer));
-            Assert.That(started["source"]!.GetValue<string>(), Is.EqualTo("best-peer/lab-a"), "the node's own source");
+            Assert.That(started["source"]!.GetValue<string>(), Is.EqualTo("windlet-node/lab-a"), "the node's own source");
             Assert.That(started["correlationid"]!.GetValue<string>(), Is.EqualTo(OrderId));
             Assert.That(started["id"], Is.Null, "the node's id gives way to the stream's offset");
             Assert.That(started["windletnode"]!.GetValue<string>(), Is.EqualTo(NodeId), "the account's own node reads its own facts back");
@@ -359,7 +359,7 @@ public class MarketTests
         var started = Told("JobStarted").Single();
         Assert.That((started.TenantId, started.Envelope["windletnode"]), Is.EqualTo((Orderer, (JsonNode?)null)));
         Assert.That((started.Envelope["source"]!.GetValue<string>(), started.Envelope["data"]!["peer"], started.Envelope["data"]!["job"]!.GetValue<string>()),
-            Is.EqualTo(("best-peer", (JsonNode?)null, "job-7")), "the fact is told, the node that told it is not named");
+            Is.EqualTo(("windlet-node", (JsonNode?)null, "job-7")), "the fact is told, the node that told it is not named");
     }
 
     [Test]
@@ -724,7 +724,7 @@ public class MarketTests
             });
         }
         Assert.That(ToldAdmin("JobStarted").Single().Envelope["data"]!["peer"]!.GetValue<string>(), Is.EqualTo("lab-a"));
-        Assert.That(Told("JobStarted").Single().Envelope["source"]!.GetValue<string>(), Is.EqualTo("best-peer"), "the orderer's copy of another account's node is as it was");
+        Assert.That(Told("JobStarted").Single().Envelope["source"]!.GetValue<string>(), Is.EqualTo("windlet-node"), "the orderer's copy of another account's node is as it was");
     }
 
     [Test]
