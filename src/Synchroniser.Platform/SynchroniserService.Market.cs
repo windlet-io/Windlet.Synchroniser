@@ -587,7 +587,7 @@ public partial class SynchroniserService
         _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OrderNamedV1)), .. TellOrder(doc, nameof(Market.OrderNamedV1))]);
     }
 
-    /// <summary>The one node the order runs on (Windlet.Ui#288), which market-pm reads off the board: an order with no fact of its own, told as OrderChanged.</summary>
+    /// <summary>The one node the order runs on (Windlet.Ui#288), which get-orders serves as held_to: an order with no fact of its own, told as OrderChanged.</summary>
     private void HandleJobHeldToNodeV1(JsonElement data, JsonElement metadata)
     {
         var ctx = EventContext.From(metadata);
