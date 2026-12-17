@@ -408,6 +408,14 @@ public class OutputKeepSetV1
     public DateTime SetAt { get; set; }
 }
 
+/// <summary>The order runs on one node of its account only, the node whose own disk is the account's store (Windlet.Ui#288).</summary>
+public class JobHeldToNodeV1
+{
+    public string Node { get; set; } = string.Empty;
+    public string Store { get; set; } = string.Empty;
+    public DateTime HeldAt { get; set; }
+}
+
 /// <summary>What the order is for, in its sender's words, from run-job's Name (Windlet.Ui#281).</summary>
 public class OrderNamedV1
 {

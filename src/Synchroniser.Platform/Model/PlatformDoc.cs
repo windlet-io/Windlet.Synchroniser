@@ -378,6 +378,8 @@ public class PlatformDoc : IPartitionedDocument
     public DateTime? KeepUntil { get; set; }
     /// <summary>Order: what it is for, in its sender's words (OrderNamedV1, Windlet.Ui#281); null when it has none.</summary>
     public string? OrderName { get; set; }
+    /// <summary>Order: the one node of its account it runs on, the node whose own disk is the account's store (JobHeldToNodeV1, Windlet.Ui#288); null for any.</summary>
+    public string? HeldToNode { get; set; }
     /// <summary>When the node was asked to stop it (JobStopping); its JobStopped, or the market after a grace, ends it.</summary>
     public DateTime? StoppingSince { get; set; }
 

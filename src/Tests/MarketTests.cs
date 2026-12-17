@@ -936,6 +936,21 @@ public class MarketTests
     }
 
     [Test]
+    public void The_node_an_order_is_held_to_is_kept_on_its_document_and_told_as_OrderChanged()
+    {
+        QueueByFilter();
+        _stream.Appended.Clear();
+        Send(new JobHeldToNodeV1 { Node = "cam-01", Store = "local:cam-01:/srv/team", HeldAt = T0.AddSeconds(1) }, OrderId, Orderer, T0.AddSeconds(1));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Order.HeldToNode, Is.EqualTo("cam-01"));
+            Assert.That(Told("OrderChanged").Single().Envelope["data"]!.AsObject().Select(p => (p.Key, p.Value!.GetValue<string>())),
+                Is.EqualTo(new[] { ("order", OrderId), ("event", "JobHeldToNode") }));
+        });
+    }
+
+    [Test]
     public void An_order_by_an_offer_that_names_no_accepted_offer_is_not_projected()
     {
         Send(new JobQueuedV9 { TenantId = Orderer, Size = null!, Asked = "rtx-3090", Image = "img", MemoryBytes = 1, ComputeApi = "cuda", Currency = "EUR", QueuedAt = T0, Accepted = [] }, OrderId, Orderer);

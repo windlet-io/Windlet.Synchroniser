@@ -227,6 +227,7 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(Market.OutputForgottenV1), HandleOutputForgottenV1 },
         { nameof(Market.OutputKeepSetV1), HandleOutputKeepSetV1 },
         { nameof(Market.OrderNamedV1), HandleOrderNamedV1 },
+        { nameof(Market.JobHeldToNodeV1), HandleJobHeldToNodeV1 },
         { nameof(Market.OutputFileNamedV1), HandleOutputFileNamedV1 },
         { nameof(Market.OrderResultsSetV1), HandleOrderResultsSetV1 },
         { nameof(Market.OutputExpiredV1), HandleOutputExpiredV1 },

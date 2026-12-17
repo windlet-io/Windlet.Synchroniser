@@ -587,6 +587,19 @@ public partial class SynchroniserService
         _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.OrderNamedV1)), .. TellOrder(doc, nameof(Market.OrderNamedV1))]);
     }
 
+    /// <summary>The one node the order runs on (Windlet.Ui#288), which market-pm reads off the board: an order with no fact of its own, told as OrderChanged.</summary>
+    private void HandleJobHeldToNodeV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var account = AccountOf(ctx);
+        if (!Load(ctx.CorrelationId, account, DocTypes.Order, nameof(Market.JobHeldToNodeV1), out var doc)) return;
+        var e = data.ToEvent<Market.JobHeldToNodeV1>();
+        (doc.HeldToNode, doc.Applies) = (Text(e.Node), At(e.HeldAt, ctx));
+        Indexer.Index(doc, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        _changes.Append(Recorded, [OrderChangedOn(doc, nameof(Market.JobHeldToNodeV1)), .. TellOrder(doc, nameof(Market.JobHeldToNodeV1))]);
+    }
+
     private sealed record OutputName(string Path, string Name);
 
     /// <summary>The name a person gave one file of the output, set, replaced or (no name) removed: an order with no fact of its own, told as OrderChanged, and as StorageChanged, since get-storage lists the outputs.</summary>
