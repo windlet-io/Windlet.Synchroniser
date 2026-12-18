@@ -99,7 +99,7 @@ handed over, closed, forgotten) is told to the account as `AccountChanged` (`eve
 as `ApiKeyGenerated`, correlated by the account; never the event's data), in the same append as anything else the event tells,
 so its open pages and its agents re-read what it moved (Windlet.Ui#136); it is not told to the admin feed, a `price.` setting is not
 told to the account at all. A workspace's memories (Windlet.Ui#277) are told to the workspace as `MemoryChanged` (`event`, MemoryRemembered, MemoryForgotten or MemoryRefused, `memory_id`, `issue`, `status`, and a refusal's `field` and `reason`; correlated by the issue's key; never the content), once its partition is searchable, and recall-memories reads them again. A change to a workspace's people (opened, an invitation made, answered or withdrawn, its email sent
-or refused, a member joined, removed or gone, a hand-over, a close) is told as `WorkspaceChanged` (`workspace`, its id, and
+or refused, a member joined, admitted by the directory, removed or gone, a directory connected or disconnected, a hand-over, a close) is told as `WorkspaceChanged` (`workspace`, its id, and
 `event`, the event's name without its version, correlated by the workspace; never an email, a role or a name) to the workspace's
 stream, to each person it concerns and to the accounts holding an invited email, in one append, after the workspace's own
 `AccountChanged` when it opens or is handed over; who holds the email is looked up only when someone will hear it (a fact

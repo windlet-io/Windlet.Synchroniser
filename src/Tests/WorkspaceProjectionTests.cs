@@ -127,6 +127,8 @@ public class WorkspaceProjectionTests
         Send(new MemberRemovedV1 { MemberId = Maria, RemovedBy = Owner, RemovedAt = T0.AddHours(2) }, T0.AddHours(2));
         var removed = Find($"removed-member:{Maria}", Workspace);
         Assert.That((removed?.DocType, removed?.Email), Is.EqualTo(((string?)DocTypes.RemovedMember, (string?)"maria@example.com")));
+        Send(new MemberRemovedV1 { MemberId = Maria, RemovedBy = Owner, RemovedAt = T0.AddHours(2) }, T0.AddHours(2));
+        Assert.That(Find($"removed-member:{Maria}", Workspace)?.Email, Is.EqualTo("maria@example.com"), "told twice, their address is kept");
         InviteAndJoin();
         Assert.That(Find($"removed-member:{Maria}", Workspace), Is.Null);
     }

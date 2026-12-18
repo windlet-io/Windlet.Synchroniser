@@ -187,7 +187,8 @@ public partial class SynchroniserService
         var e = data.ToEvent<MemberRemovedV1>();
         var member = Account(e.MemberId);
         var at = At(e.RemovedAt, ctx);
-        var email = _dataReader.TryGet(MemberDocId(member), workspace, out var was) ? was.Email : null;
+        // A fold tried again finds the member gone already, and their address on what the first try wrote.
+        var email = _dataReader.TryGet(MemberDocId(member), workspace, out var was) || _dataReader.TryGet(RemovedDocId(member), workspace, out was) ? was.Email : null;
         DropMember(workspace, member);
         if (member.Length > 0)
             Indexer.Index(new PlatformDoc { Id = RemovedDocId(member), DocType = DocTypes.RemovedMember, CorrelationId = ctx.CorrelationId, TenantId = workspace, WorkspaceId = workspace, MemberId = member, Email = email, CreatedAt = at, Applies = at }, workspace);
