@@ -66,6 +66,12 @@ public static class DocTypes
     public const string Membership = "Membership";
     /// <summary>One invitation by email: id = the invitation's id, in the PLATFORM's partition, because its person may have no account yet.</summary>
     public const string Invitation = "Invitation";
+    /// <summary>Which workspace a company's directory opens (Windlet.Ui#41): id = <c>directory:</c>, the provider, <c>:</c> and the directory's own id, in the PLATFORM's partition. One connected to no workspace has no document.</summary>
+    public const string Directory = "Directory";
+    /// <summary>Whose account an identity of a directory signs in to: id = <c>identity:</c> and the SHA-256 of the provider, the directory and the provider's id of the person, in the PLATFORM's partition.</summary>
+    public const string Identity = "Identity";
+    /// <summary>Someone the owner removed, whom the directory alone does not let in again: id = <c>removed-member:</c> and the person's id, in the WORKSPACE's partition, with the email they had there, at which inviting them again lets them back; gone once they are in again.</summary>
+    public const string RemovedMember = "RemovedMember";
     /// <summary>
     /// One memory of a workspace's issue (Windlet.Ui#277), or one remember its memories refused: id = <c>memory:</c>, the issue's key and the
     /// MemoryId (a refusal's <c>memory-refused:</c>, the key and its attempt's hash), in the WORKSPACE's partition, folded from Windlet.Memorising.
@@ -117,6 +123,10 @@ public class PlatformDoc : IPartitionedDocument
     /// takes out and tells the same, though what it had removed is gone. Ids only, never an email.
     /// </summary>
     public string? ClosingJson { get; set; }
+    /// <summary>Workspace: the directory it is entered through (Windlet.Ui#41), microsoft | google and the provider's own id of it, and since when; null with none.</summary>
+    public string? DirectoryProvider { get; set; }
+    public string? DirectoryId { get; set; }
+    public DateTime? DirectoryConnectedAt { get; set; }
     /// <summary>The legal entity the account's invoices name, as it stands now, once it is set.</summary>
     public string? LegalName { get; set; }
     public string? RegistrationNumber { get; set; }

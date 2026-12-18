@@ -103,6 +103,43 @@ public class MemberJoinedV1
     public DateTime JoinedAt { get; set; }
 }
 
+/// <summary>The workspace is entered through this directory from then on (Windlet.Ui#41).</summary>
+public class DirectoryConnectedV1
+{
+    public string Provider { get; set; } = string.Empty;
+    public string Directory { get; set; } = string.Empty;
+    public string ConnectedBy { get; set; } = string.Empty;
+    public DateTime ConnectedAt { get; set; }
+}
+
+/// <summary>The workspace is entered through no directory any more.</summary>
+public class DirectoryDisconnectedV1
+{
+    public string Provider { get; set; } = string.Empty;
+    public string Directory { get; set; } = string.Empty;
+    public string DisconnectedBy { get; set; } = string.Empty;
+    public DateTime DisconnectedAt { get; set; }
+}
+
+/// <summary>This person of the workspace signs in as this identity of its directory.</summary>
+public class MemberIdentityLinkedV1
+{
+    public string MemberId { get; set; } = string.Empty;
+    public string Provider { get; set; } = string.Empty;
+    public string Directory { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    public DateTime LinkedAt { get; set; }
+}
+
+/// <summary>Someone of the workspace's directory signed in and is a member, with no invitation.</summary>
+public class MemberAdmittedV1
+{
+    public string MemberId { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string? Role { get; set; }
+    public DateTime AdmittedAt { get; set; }
+}
+
 /// <summary>The invited person said no.</summary>
 public class InvitationDeclinedV1
 {

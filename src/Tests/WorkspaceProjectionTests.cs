@@ -59,6 +59,78 @@ public class WorkspaceProjectionTests
         Send(new MemberJoinedV1 { InvitationId = Invitation, MemberId = Maria, Email = "maria@example.com", Role = "member", JoinedAt = T0.AddHours(1) }, T0.AddHours(1));
     }
 
+    // ── The company's directory (Windlet.Ui#41) ──
+
+    private const string Entra = "11111111-2222-4333-8444-555555555555";
+    private void Connect(DateTime at, string workspace = Workspace) =>
+        Send(new DirectoryConnectedV1 { Provider = "microsoft", Directory = Entra, ConnectedBy = Owner, ConnectedAt = at }, at, workspace);
+    private void Disconnect(DateTime at) =>
+        Send(new DirectoryDisconnectedV1 { Provider = "microsoft", Directory = Entra, DisconnectedBy = Owner, DisconnectedAt = at }, at);
+    private string? OpenedBy() => Find(SynchroniserService.DirectoryDocId("microsoft", Entra), Platform)?.WorkspaceId;
+
+    [Test]
+    public void A_directory_names_its_workspace_and_the_workspace_its_directory_until_it_is_disconnected()
+    {
+        Open();
+        Connect(T0.AddHours(1));
+        var account = Find(Workspace, Workspace)!;
+        Assert.That((account.DirectoryProvider, account.DirectoryId, account.DirectoryConnectedAt, account.Name, OpenedBy()),
+            Is.EqualTo(((string?)"microsoft", (string?)Entra, (DateTime?)T0.AddHours(1), (string?)"Acme Robotics", (string?)Workspace)));
+        Assert.That(Told().Last(), Is.EqualTo((Workspace, (string?)"DirectoryConnected")));
+
+        Disconnect(T0.AddHours(2));
+        Assert.That((Find(Workspace, Workspace)!.DirectoryId, OpenedBy()), Is.EqualTo(((string?)null, (string?)null)));
+        Assert.That(Told().Last(), Is.EqualTo((Workspace, (string?)"DirectoryDisconnected")));
+    }
+
+    [Test]
+    public void A_directory_that_opens_a_workspace_stays_its_own_and_a_close_frees_it()
+    {
+        const string second = "7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e60";
+        Open();
+        Send(new WorkspaceOnboardedV1 { Name = "Second", OwnerId = Maria, CreatedAt = T0 }, T0, second);
+        Connect(T0.AddHours(1));
+        Connect(T0.AddHours(1), second);
+        Assert.That(OpenedBy(), Is.EqualTo(Workspace));
+
+        Send(new WorkspaceClosedV1 { ClosedBy = Owner, ClosedAt = T0.AddHours(3) }, T0.AddHours(3));
+        Assert.That(OpenedBy(), Is.Null);
+    }
+
+    [Test]
+    public void Someone_the_directory_admits_is_a_member_as_one_who_was_invited_is()
+    {
+        Open();
+        Connect(T0.AddHours(1));
+        Send(new MemberAdmittedV1 { MemberId = Maria, Email = "maria@example.com", Role = "member", AdmittedAt = T0.AddHours(2) }, T0.AddHours(2));
+        var member = Find($"member:{Maria}", Workspace)!;
+        Assert.That((member.DocType, member.Role, member.Email, Find($"membership:{Workspace}", Maria)!.Name), Is.EqualTo((DocTypes.Member, (string?)"member", (string?)"maria@example.com", (string?)"Acme Robotics")));
+        Assert.That(Told().TakeLast(2), Is.EquivalentTo(new[] { (Workspace, (string?)"MemberAdmitted"), (Maria, (string?)"MemberAdmitted") }));
+    }
+
+    [Test]
+    public void An_identity_signs_in_to_the_first_account_it_was_linked_to_and_its_document_names_neither_it_nor_its_email()
+    {
+        Open();
+        var id = SynchroniserService.IdentityDocId("microsoft", Entra, "maria-oid");
+        Send(new MemberIdentityLinkedV1 { MemberId = Maria, Provider = "microsoft", Directory = Entra, Subject = "maria-oid", LinkedAt = T0 }, T0);
+        Send(new MemberIdentityLinkedV1 { MemberId = Owner, Provider = "microsoft", Directory = Entra, Subject = "maria-oid", LinkedAt = T0.AddHours(1) }, T0.AddHours(1));
+        Assert.That(Find(id, Platform)!.MemberId, Is.EqualTo(Maria));
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(Find(id, Platform)), Does.Not.Contain("maria-oid").And.Not.Contain(Entra));
+    }
+
+    [Test]
+    public void Someone_removed_is_marked_so_until_they_join_by_an_invitation()
+    {
+        Open();
+        InviteAndJoin();
+        Send(new MemberRemovedV1 { MemberId = Maria, RemovedBy = Owner, RemovedAt = T0.AddHours(2) }, T0.AddHours(2));
+        var removed = Find($"removed-member:{Maria}", Workspace);
+        Assert.That((removed?.DocType, removed?.Email), Is.EqualTo(((string?)DocTypes.RemovedMember, (string?)"maria@example.com")));
+        InviteAndJoin();
+        Assert.That(Find($"removed-member:{Maria}", Workspace), Is.Null);
+    }
+
     [Test]
     public void The_workspace_is_an_account_of_its_own_and_its_owner_is_a_member_who_holds_it_in_their_list()
     {

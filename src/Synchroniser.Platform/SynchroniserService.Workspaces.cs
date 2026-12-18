@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
@@ -27,6 +29,11 @@ public partial class SynchroniserService
 
     private static string MemberDocId(string personId) => $"member:{personId}";
     private static string MembershipDocId(string workspaceId) => $"membership:{workspaceId}";
+    private static string RemovedDocId(string personId) => $"removed-member:{personId}";
+    public static string DirectoryDocId(string provider, string directory) => $"directory:{provider}:{directory}";
+    /// <summary>A digest, so neither the provider's id of a person nor their directory is read off a document's id.</summary>
+    public static string IdentityDocId(string provider, string directory, string subject) =>
+        "identity:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{provider}|{directory}|{subject}"))).ToLowerInvariant();
 
     private bool Tenant(JsonElement metadata, out EventContext ctx, out string tenant)
     {
@@ -83,7 +90,77 @@ public partial class SynchroniserService
         var name = AnswerInvitation(e.InvitationId, "accepted", at)?.Name
                    ?? (Load(workspace, workspace, DocTypes.Account, nameof(MemberJoinedV1), out var account) ? account.Name : null);
         IndexMember(workspace, member, e.Email, RoleOf(e.Role), name, at);
+        Indexer.Remove(RemovedDocId(member), workspace);
         TellWorkspace(workspace, nameof(MemberJoinedV1), at, [member]);
+    }
+
+    /// <summary>
+    /// The workspace's account names its directory, which the gates read, and the directory names the workspace, which a sign-in reads. A
+    /// directory another workspace holds stays that one's: the edge refuses a second, and the first recorded wins when two ran at once.
+    /// </summary>
+    private void HandleDirectoryConnectedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<DirectoryConnectedV1>();
+        var at = At(e.ConnectedAt, ctx);
+        if (!Load(workspace, workspace, DocTypes.Account, nameof(DirectoryConnectedV1), out var account)) return;
+        (account.DirectoryProvider, account.DirectoryId, account.DirectoryConnectedAt, account.Applies) = (e.Provider, e.Directory, at, at);
+        Indexer.Index(account, workspace);
+        var id = DirectoryDocId(e.Provider, e.Directory);
+        if (_dataReader.TryGet(id, PlatformTenantId, out var held) && held.WorkspaceId != workspace)
+            Logger.LogWarning("Workspace {Workspace} connected a directory that opens another workspace: it stays that one's", workspace);
+        else
+            Indexer.Index(new PlatformDoc { Id = id, DocType = DocTypes.Directory, CorrelationId = ctx.CorrelationId, TenantId = workspace, WorkspaceId = workspace, CreatedAt = at, Applies = at }, PlatformTenantId);
+        TellWorkspace(workspace, nameof(DirectoryConnectedV1), at);
+    }
+
+    private void HandleDirectoryDisconnectedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<DirectoryDisconnectedV1>();
+        var at = At(e.DisconnectedAt, ctx);
+        if (Load(workspace, workspace, DocTypes.Account, nameof(DirectoryDisconnectedV1), out var account))
+        {
+            (account.DirectoryProvider, account.DirectoryId, account.DirectoryConnectedAt, account.Applies) = (null, null, null, at);
+            Indexer.Index(account, workspace);
+        }
+        FreeDirectory(workspace, e.Provider, e.Directory);
+        TellWorkspace(workspace, nameof(DirectoryDisconnectedV1), at);
+    }
+
+    private void FreeDirectory(string workspace, string? provider, string? directory)
+    {
+        if (provider is null || directory is null) return;
+        var id = DirectoryDocId(provider, directory);
+        if (_dataReader.TryGet(id, PlatformTenantId, out var held) && held.WorkspaceId == workspace) Indexer.Remove(id, PlatformTenantId);
+    }
+
+    /// <summary>An identity that signs in to an account already keeps it: no later workspace takes it to another's. Told to nobody, since nothing a reader shows changed.</summary>
+    private void HandleMemberIdentityLinkedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<MemberIdentityLinkedV1>();
+        var at = At(e.LinkedAt, ctx);
+        var member = Account(e.MemberId);
+        var id = IdentityDocId(e.Provider, e.Directory, e.Subject);
+        if (_dataReader.TryGet(id, PlatformTenantId, out var held) && held.MemberId != member)
+        {
+            Logger.LogWarning("An identity linked in workspace {Workspace} signs in to another account already: it stays that one's", workspace);
+            return;
+        }
+        Indexer.Index(new PlatformDoc { Id = id, DocType = DocTypes.Identity, CorrelationId = ctx.CorrelationId, TenantId = member, MemberId = member, CreatedAt = at, Applies = at }, PlatformTenantId);
+    }
+
+    private void HandleMemberAdmittedV1(JsonElement data, JsonElement metadata)
+    {
+        if (!Tenant(metadata, out var ctx, out var workspace)) return;
+        var e = data.ToEvent<MemberAdmittedV1>();
+        var at = At(e.AdmittedAt, ctx);
+        var member = Account(e.MemberId);
+        var name = Load(workspace, workspace, DocTypes.Account, nameof(MemberAdmittedV1), out var account) ? account.Name : null;
+        IndexMember(workspace, member, e.Email, RoleOf(e.Role), name, at);
+        Indexer.Remove(RemovedDocId(member), workspace);
+        TellWorkspace(workspace, nameof(MemberAdmittedV1), at, [member]);
     }
 
     private void HandleInvitationDeclinedV1(JsonElement data, JsonElement metadata)
@@ -109,8 +186,12 @@ public partial class SynchroniserService
         if (!Tenant(metadata, out var ctx, out var workspace)) return;
         var e = data.ToEvent<MemberRemovedV1>();
         var member = Account(e.MemberId);
+        var at = At(e.RemovedAt, ctx);
+        var email = _dataReader.TryGet(MemberDocId(member), workspace, out var was) ? was.Email : null;
         DropMember(workspace, member);
-        TellWorkspace(workspace, nameof(MemberRemovedV1), At(e.RemovedAt, ctx), [member]);
+        if (member.Length > 0)
+            Indexer.Index(new PlatformDoc { Id = RemovedDocId(member), DocType = DocTypes.RemovedMember, CorrelationId = ctx.CorrelationId, TenantId = workspace, WorkspaceId = workspace, MemberId = member, Email = email, CreatedAt = at, Applies = at }, workspace);
+        TellWorkspace(workspace, nameof(MemberRemovedV1), at, [member]);
     }
 
     private void HandleMemberLeftV1(JsonElement data, JsonElement metadata)
@@ -135,6 +216,7 @@ public partial class SynchroniserService
         var closing = Closing(workspace, at);
         foreach (var person in closing.People) DropMember(workspace, person);
         foreach (var invitation in closing.Invitations) AnswerInvitation(invitation, "closed", at);
+        if (_dataReader.TryGet(workspace, workspace, out var account)) FreeDirectory(workspace, account.DirectoryProvider, account.DirectoryId);
         TellWorkspace(workspace, nameof(WorkspaceClosedV1), at, [.. closing.People, .. closing.Invited]);
     }
 
