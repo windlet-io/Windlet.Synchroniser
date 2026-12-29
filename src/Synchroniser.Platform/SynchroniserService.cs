@@ -197,6 +197,8 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         { nameof(TenantSettingSetV1), HandleTenantSettingSetV1 },
         { nameof(ModelProviderKeySetV1), HandleModelProviderKeySetV1 },
         { nameof(ModelProviderKeyClearedV1), HandleModelProviderKeyClearedV1 },
+        { nameof(TemplateSavedV1), HandleTemplateSavedV1 },
+        { nameof(TemplateRemovedV1), HandleTemplateRemovedV1 },
         // ── Funding (Windlet.Accounting): an account's cash, SynchroniserService.Funding.cs ──
         { nameof(CashGrantedV1), (d, m) => HandleCashGrantedV1(d, m) },
         { nameof(CashBoughtV1), (d, m) => HandleCashBoughtV1(d, m) },
@@ -715,6 +717,49 @@ public partial class SynchroniserService : SyncroniserServiceBase<PlatformDoc>
         Indexer.Remove(ModelKeyId(e.Provider), account);
         if (LiveProcessingStarted) Indexer.WaitForIndex(account);
         TellAccount(account, nameof(ModelProviderKeyClearedV1), At(e.ClearedAt, ctx));
+    }
+
+    /// <summary>The document of one of an account's own training templates, in the account's partition.</summary>
+    public static string TemplateId(string name) => "template:" + name;
+
+    /// <summary>
+    /// One of an account's own training templates (windlet-io/Windlet.Ui#24), one document per name in the account's partition, searchable
+    /// before the account is told. A name saved again is written over; an account never declared takes none, nor an id another kind
+    /// of document took first.
+    /// </summary>
+    private void HandleTemplateSavedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<TemplateSavedV1>();
+        var account = AccountOf(ctx);
+        if (string.IsNullOrWhiteSpace(e.Name) || string.IsNullOrWhiteSpace(e.Template)) { Logger.LogError("{Event} names no template or holds none: not projected", nameof(TemplateSavedV1)); return; }
+        if (!Load(account, account, DocTypes.Account, nameof(TemplateSavedV1), out _)) return;
+        if (_dataReader.TryGet(TemplateId(e.Name), account, out var held) && held.DocType != DocTypes.Template)
+        {
+            Logger.LogError("{Event} names a {DocType} in the account's partition: not projected over it", nameof(TemplateSavedV1), held.DocType);
+            return;
+        }
+        var at = At(e.SavedAt, ctx);
+        Indexer.Index(new PlatformDoc
+        {
+            Id = TemplateId(e.Name), DocType = DocTypes.Template, CorrelationId = ctx.CorrelationId, TenantId = account, Name = e.Name,
+            TemplateJson = e.Template, SenderId = ctx.SenderId, SenderKind = ctx.SenderKind, Applies = at
+        }, account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        TellAccount(account, nameof(TemplateSavedV1), at);
+    }
+
+    private void HandleTemplateRemovedV1(JsonElement data, JsonElement metadata)
+    {
+        var ctx = EventContext.From(metadata);
+        var e = data.ToEvent<TemplateRemovedV1>();
+        var account = AccountOf(ctx);
+        if (string.IsNullOrWhiteSpace(e.Name)) { Logger.LogError("{Event} names no template: not projected", nameof(TemplateRemovedV1)); return; }
+        if (!Load(account, account, DocTypes.Account, nameof(TemplateRemovedV1), out _)) return;
+        if (!_dataReader.TryGet(TemplateId(e.Name), account, out var held) || held.DocType != DocTypes.Template) return;
+        Indexer.Remove(TemplateId(e.Name), account);
+        if (LiveProcessingStarted) Indexer.WaitForIndex(account);
+        TellAccount(account, nameof(TemplateRemovedV1), At(e.RemovedAt, ctx));
     }
 
     /// <summary>

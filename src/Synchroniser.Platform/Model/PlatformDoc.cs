@@ -56,6 +56,11 @@ public static class DocTypes
     /// folded from ManagingAccount. Only the edge reads it, and it serves the hint alone; no key held has no document.
     /// </summary>
     public const string ModelKey = "ModelKey";
+    /// <summary>
+    /// One of an account's own training templates (windlet-io/Windlet.Ui#24): id = <c>template:</c> and its name, also in Name, in the
+    /// account's partition, folded from ManagingAccount. One removed has no document.
+    /// </summary>
+    public const string Template = "Template";
     /// <summary>An account's cash (Windlet.Ui#96): id = <c>cash</c>, in its partition, folded from Windlet.Accounting's Funding stream. An account that never held any has no document.</summary>
     public const string Cash = "Cash";
     /// <summary>One fact of an account's cash (get-cash-history): id = <c>cash:</c>, its type and what it is for, in the account's partition.</summary>
@@ -211,6 +216,10 @@ public class PlatformDoc : IPartitionedDocument
     public string? ModelKeyCiphertext { get; set; }
     /// <summary>The key's last four characters, what the account page shows.</summary>
     public string? ModelKeyHint { get; set; }
+
+    // ── Template (account partition, id = template:<name>, the name also in Name) ──
+    /// <summary>The template as one JSON object, as the edge wrote it; Applies is when it was saved, SenderId and SenderKind who.</summary>
+    public string? TemplateJson { get; set; }
 
     // ── Feedback / SupportReply (account partition, id = the message id) ──
     public string? Message { get; set; }

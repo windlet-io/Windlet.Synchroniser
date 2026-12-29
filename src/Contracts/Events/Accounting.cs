@@ -432,6 +432,21 @@ public class ModelProviderKeyClearedV1
     public DateTime ClearedAt { get; set; }
 }
 
+/// <summary>The account holds a training template of its own under this name from here (ManagingAccount, the account's stream; windlet-io/Windlet.Ui#24): the template as one JSON object, replacing one saved under the name before.</summary>
+public class TemplateSavedV1
+{
+    public string Name { get; set; } = string.Empty;
+    public string Template { get; set; } = string.Empty;
+    public DateTime SavedAt { get; set; }
+}
+
+/// <summary>The account holds no training template of its own under this name from here.</summary>
+public class TemplateRemovedV1
+{
+    public string Name { get; set; } = string.Empty;
+    public DateTime RemovedAt { get; set; }
+}
+
 /// <summary>An object of the account's storage is stored: its key, its size, and what it replaced.</summary>
 public class ObjectStoredV1
 {

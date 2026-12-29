@@ -51,7 +51,7 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// </summary>
     protected override bool HeldUntilLive(PlatformDoc doc) =>
         doc.DocType is DocTypes.Account or DocTypes.Administrator or DocTypes.Node or DocTypes.Registration or DocTypes.AdminRegistration
-            or DocTypes.PlatformSetting or DocTypes.TenantSetting or DocTypes.ModelKey or DocTypes.Member or DocTypes.Membership or DocTypes.Invitation or DocTypes.Cash or DocTypes.SupportReply
+            or DocTypes.PlatformSetting or DocTypes.TenantSetting or DocTypes.ModelKey or DocTypes.Template or DocTypes.Member or DocTypes.Membership or DocTypes.Invitation or DocTypes.Cash or DocTypes.SupportReply
             or DocTypes.Directory or DocTypes.Identity or DocTypes.RemovedMember;
 
     /// <summary>
@@ -59,7 +59,7 @@ public class PlatformDocumentRepo(ElasticsearchClient elastic, string indexName,
     /// return: their Member and Membership keep how the last start left them, the deletes included, until the hand-over.
     /// </summary>
     protected override bool DeleteHeldUntilLive(string id) =>
-        id.StartsWith("member:", StringComparison.Ordinal) || id.StartsWith("membership:", StringComparison.Ordinal) || id.StartsWith("model-key:", StringComparison.Ordinal)
+        id.StartsWith("member:", StringComparison.Ordinal) || id.StartsWith("membership:", StringComparison.Ordinal) || id.StartsWith("model-key:", StringComparison.Ordinal) || id.StartsWith("template:", StringComparison.Ordinal)
         || id.StartsWith("directory:", StringComparison.Ordinal) || id.StartsWith("removed-member:", StringComparison.Ordinal);
 
     public IReadOnlyList<PlatformDoc> MembersOf(string workspaceId) =>
