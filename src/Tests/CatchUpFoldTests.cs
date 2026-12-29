@@ -439,6 +439,62 @@ public class CatchUpFoldTests(Store store)
     }
 
     [Test]
+    public void A_start_that_replays_a_removed_template_over_the_last_index_never_shows_it_gone_or_old()
+    {
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, T0),
+            (new TemplateSavedV1 { Name = "our-trainer", Template = "{\"v\":1}", SavedAt = T0.AddMinutes(1) }, T0.AddMinutes(1)),
+            (new TemplateRemovedV1 { Name = "our-trainer", RemovedAt = T0.AddMinutes(2) }, T0.AddMinutes(2)),
+            (new TemplateSavedV1 { Name = "our-trainer", Template = "{\"v\":2}", SavedAt = T0.AddMinutes(3) }, T0.AddMinutes(3)),
+        };
+        var id = SynchroniserService.TemplateId("our-trainer");
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, Tenant, Tenant, at);
+
+        using var again = Projection(live: false);
+        Assert.Multiple(() =>
+        {
+            foreach (var (evt, at) in history)
+            {
+                again.Send(evt, Tenant, Tenant, at);
+                again.Repo.FlushAllTenants();
+                Assert.That(Stored(id)?.TemplateJson, Is.EqualTo("{\"v\":2}"), $"after {evt.GetType().Name} the account still holds the template it saved last");
+            }
+        });
+
+        again.Repo.WithNoDelay();
+        Assert.That(Stored(id)?.TemplateJson, Is.EqualTo("{\"v\":2}"));
+    }
+
+    [Test]
+    public void A_replayed_removal_of_a_template_that_stayed_removed_takes_it_out_at_the_hand_over()
+    {
+        var history = new (object Evt, DateTime At)[]
+        {
+            (new IndividualOnboardedV1 { Email = "person@company.com", OnboardedAt = T0 }, T0),
+            (new TemplateSavedV1 { Name = "our-trainer", Template = "{\"v\":1}", SavedAt = T0.AddMinutes(1) }, T0.AddMinutes(1)),
+        };
+        var id = SynchroniserService.TemplateId("our-trainer");
+
+        using (var previous = Projection(live: true))
+            foreach (var (evt, at) in history)
+                previous.Send(evt, Tenant, Tenant, at);
+
+        using var again = Projection(live: false);
+        foreach (var (evt, at) in history)
+            again.Send(evt, Tenant, Tenant, at);
+        again.Send(new TemplateRemovedV1 { Name = "our-trainer", RemovedAt = T0.AddMinutes(2) }, Tenant, Tenant, T0.AddMinutes(2));
+        again.Repo.FlushAllTenants();
+        Assert.That(Stored(id), Is.Not.Null, "what waits for the head stays in the buffer");
+
+        again.Repo.WithNoDelay();
+        Assert.That(Stored(id), Is.Null);
+    }
+
+    [Test]
     public void A_start_that_replays_a_cleared_model_key_over_the_last_index_never_takes_out_the_key_set_after_it()
     {
         var history = new (object Evt, DateTime At)[]
